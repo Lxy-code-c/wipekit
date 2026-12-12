@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WipeKit · 数据擦除系统</title>
+<style>
+:root{
+  --bg:#0d1117; --panel:#161b22; --panel2:#1b2230; --line:#262e3b; --text:#e6edf3;
+  --muted:#8b98a9; --accent:#3fb950; --accent2:#2ea043; --warn:#d29922; --danger:#f85149;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(1200px 600px at 15% -10%,#16202c 0%,#0d1117 55%);color:var(--text);
+  font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;min-height:100vh}
+.wrap{max-width:1080px;margin:0 auto;padding:28px 20px 60px}
+header{display:flex;align-items:center;gap:14px;margin-bottom:22px}
+.logo{width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,#2ea043,#1f6feb);
+  display:grid;place-items:center;font-weight:700;color:#fff;font-size:18px;box-shadow:0 6px 20px rgba(46,160,67,.35)}
+h1{font-size:20px;margin:0;letter-spacing:.3px}
+header .sub{color:var(--muted);font-size:12.5px}
+.badge{margin-left:auto;font-size:12px;color:var(--muted);border:1px solid var(--line);padding:5px 10px;border-radius:999px}
+.cards{display:grid;gap:14px}
+.card{background:linear-gradient(180deg,var(--panel) 0%,var(--panel2) 100%);border:1px solid var(--line);
+  border-radius:14px;padding:16px 18px}
+.card h2{font-size:14px;margin:0 0 12px;color:var(--text);display:flex;align-items:center;gap:8px}
+.step{width:22px;height:22px;border-radius:50%;background:#1f6feb22;color:#58a6ff;border:1px solid #1f6feb55;
+  display:grid;place-items:center;font-size:12px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+input[type=text],input[type=password],select{background:#0b1017;border:1px solid var(--line);color:var(--text);
+  border-radius:9px;padding:9px 11px;font:13px var(--mono);outline:none;min-width:0}
+input:focus,select:focus{border-color:#388bfd88;box-shadow:0 0 0 3px #388bfd22}
+button{background:#21262d;color:var(--text);border:1px solid var(--line);border-radius:9px;padding:9px 14px;
+  font-size:13px;cursor:pointer;transition:.15s}
+button:hover{border-color:#3d4655;background:#262d36}
+button.primary{background:linear-gradient(180deg,var(--accent),var(--accent2));border-color:#2ea043;color:#06110a;font-weight:650}
+button.primary:hover{filter:brightness(1.06)}
+button.danger{background:#3a1417;border-color:#7d2c30;color:#ffb4ae}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.ghost{background:transparent}
+.devs{display:grid;gap:8px;margin-top:12px;max-height:280px;overflow:auto}
+.dev{border:1px solid var(--line);border-radius:11px;padding:10px 12px;display:flex;gap:10px;align-items:center;
+  cursor:pointer;background:#111722}
+.dev:hover{border-color:#3d4655}
+.dev.sel{border-color:var(--accent);box-shadow:0 0 0 2px #3fb95033}
+.dev.sys{opacity:.55;cursor:not-allowed}
+.dev .nm{font-weight:600}
+.dev .meta{color:var(--muted);font:11.5px var(--mono)}
+.dev .sz{margin-left:auto;color:#58a6ff;font:12px var(--mono);white-space:nowrap}
+.tag{font-size:11px;padding:2px 7px;border-radius:6px;border:1px solid var(--line);color:var(--muted)}
+.tag.sys{color:#ffb4ae;border-color:#7d2c30;background:#3a1417}
+.tag.rem{color:#d29922;border-color:#6b5416;background:#2b230c}
+.algos{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:9px}
+.algo{border:1px solid var(--line);border-radius:11px;padding:10px 12px;cursor:pointer;background:#111722}
+.algo:hover{border-color:#3d4655}
+.algo.sel{border-color:var(--accent);box-shadow:0 0 0 2px #3fb95033}
+.algo b{display:block;font-size:13px}
+.algo span{color:var(--muted);font-size:11.5px}
+.hint{color:var(--muted);font-size:12.5px;margin:8px 0 0}
+.warnbox{border:1px solid #6b5416;background:#2b230c88;color:#e3b341;border-radius:10px;padding:10px 12px;font-size:12.5px;margin-top:10px}
+.dangerbox{border:1px solid #7d2c30;background:#3a141788;color:#ffb4ae;border-radius:10px;padding:10px 12px;font-size:12.5px;margin-top:10px}
+.bar{height:10px;border-radius:6px;background:#0b1017;border:1px solid var(--line);overflow:hidden;margin:12px 0 8px}
+.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#2ea043,#58a6ff);transition:width .2s}
+.stat{display:flex;gap:18px;flex-wrap:wrap;color:var(--muted);font:12px var(--mono)}
+.stat b{color:var(--text);font-weight:600}
+.log{margin-top:10px;background:#0b1017;border:1px solid var(--line);border-radius:10px;padding:10px;
+  font:12px/1.55 var(--mono);color:#9fb0c3;height:150px;overflow:auto;white-space:pre-wrap}
+.confirmrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.code{font:12px var(--mono);background:#0b1017;border:1px dashed #3d4655;border-radius:7px;padding:3px 8px;color:#58a6ff}
+.foot{color:var(--muted);font-size:12px;margin-top:18px;line-height:1.7}
+.hidden{display:none}
+.toast{position:fixed;left:50%;top:22px;transform:translateX(-50%);background:#161b22;border:1px solid var(--line);
+  border-radius:10px;padding:10px 16px;font-size:13px;box-shadow:0 10px 30px #0008;opacity:0;transition:.2s;pointer-events:none}
+.toast.on{opacity:1}
+.toast.err{border-color:#7d2c30;color:#ffb4ae}
+.toast.ok{border-color:#2ea043;color:#7ee787}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="logo">W</div>
+  <div>
+    <h1>WipeKit · 数据擦除系统</h1>
+    <div class="sub">整段覆盖写 + 逐趟回读校验 + 可复核证书 · 只监听本机 127.0.0.1</div>
+  </div>
+  <div class="badge" id="verBadge">本地运行</div>
+</header>
+
+<div class="cards">
+  <section class="card">
+    <h2><span class="step">1</span>选择目标</h2>
+    <div class="row">
+      <button id="refreshDevs">刷新磁盘列表</button>
+      <input type="text" id="manualPath" placeholder="或直接填路径：/dev/sdb、D:\镜像\disk.img、./test.img" style="flex:1;min-width:260px">
+      <button id="usePath">使用这个路径</button>
+    </div>
+    <div class="devs" id="devs"><div class="hint">正在读取磁盘列表…</div></div>
+    <div class="hint">文件/镜像也是合法目标：擦除只写这个文件本身，不会碰背后的磁盘。系统盘在列表里直接标红并禁止选择。</div>
+  </section>
+
+  <section class="card">
+    <h2><span class="step">2</span>选择擦除方式</h2>
+    <div class="algos" id="algos"></div>
+    <div class="row" style="margin-top:12px">
+      <label class="hint">校验强度</label>
+      <select id="verify">
+        <option value="full">整段回读（最稳，耗时≈写入）</option>
+        <option value="sample">抽样回读（首尾 + 随机 32 处）</option>
+        <option value="off">不校验（只写，不推荐）</option>
+      </select>
+      <label class="hint" id="customWrap" style="display:none">自定义趟数 <input type="text" id="customPasses" value="3" style="width:64px"></label>
+      <input type="text" id="notes" placeholder="备注（工单号 / 机主 / 用途），会写进证书" style="flex:1;min-width:220px">
+    </div>
+    <div class="warnbox" id="planBox">选择目标后这里会显示：容量、预计时长、要写哪些图案。</div>
+  </section>
+
+  <section class="card">
+    <h2><span class="step">3</span>确认并执行</h2>
+    <div class="hint">为防止误触，必须手动输入确认串。确认串不匹配时按钮不会亮。</div>
+    <div class="confirmrow">
+      <span class="hint">确认串：</span><span class="code" id="confirmToken">（先选目标）</span>
+      <input type="text" id="confirmInput" placeholder="把左边这串原样输入" style="flex:1;min-width:220px;max-width:420px">
+      <button class="primary" id="startBtn" disabled>开始擦除</button>
+      <button class="danger" id="abortBtn" disabled>中止</button>
+    </div>
+    <div class="bar"><i id="barFill"></i></div>
+    <div class="stat">
+      <span>阶段 <b id="stPhase">—</b></span>
+      <span>趟 <b id="stPass">—</b></span>
+      <span>进度 <b id="stPct">—</b></span>
+      <span>速度 <b id="stRate">—</b></span>
+      <span>剩余 <b id="stEta">—</b></span>
+    </div>
+    <div class="log" id="log">等待任务…</div>
+  </section>
+
+  <section class="card hidden" id="certCard">
+    <h2><span class="step">✓</span>擦除证书</h2>
+    <div class="row">
+      <button class="primary" id="dlJson">下载 JSON</button>
+      <button id="openHtml">打开可打印版本</button>
+      <span class="hint" id="certPath"></span>
+    </div>
+    <div class="hint" style="margin-top:8px">证书正文带摘要：手改任意字段都会对不上。它记录的是「本程序做过什么」，不替介质固件背书。</div>
+  </section>
+</div>
+
+<div class="foot">
+擦除是覆盖写，不是「删除」：一旦写到介质，旧内容就不再以明文存在。中断不会让情况变糟（已写部分已覆盖）。<br>
+SSD / NVMe 的备用块与磨损均衡需要厂商级 Secure Erase 才能覆盖，本工具会照实写、照实校验，但不宣称能穿透固件层。
+</div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const S = { dev:null, algo:"dod-e", confirm:"", started:false, poll:null };
+const ALGOS = [
+  {id:"dod-e", name:"DoD 5220.22-M (E)", desc:"3 趟：0x00 → 0xFF → 随机，每趟回读校验"},
+  {id:"dod-ece", name:"DoD 5220.22-M (ECE)", desc:"7 趟：E 两轮，中间夹 0x96 / 0x69"},
+  {id:"gutmann", name:"Gutmann (35 趟)", desc:"经典 35 趟表，前后各 4 趟随机；机械盘最彻底"},
+  {id:"zero", name:"全零 1 趟", desc:"只需让旧数据不可读时够用，最快"},
+  {id:"random", name:"随机 1 趟", desc:"一次性随机覆盖，比全零更难被区分"},
+  {id:"custom", name:"自定义趟数", desc:"0x00 / 0xFF / 随机 循环，趟数自己定"}
+];
+
+function toast(msg, kind){
+  const t=$("#toast"); t.textContent=msg; t.className="toast on "+(kind||"");
+  clearTimeout(t._h); t._h=setTimeout(()=>t.className="toast "+(kind||""),2200);
+}
+async function api(path, body){
+  const opt = body ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)} : {};
+  const r = await fetch(path, opt);
+  return await r.json();
+}
+function fmtBytes(n){
+  if(!n) return "0 B";
+  const u=["B","KB","MB","GB","TB","PB"]; let f=n,i=0;
+  while(f>=1024&&i<u.length-1){f/=1024;i++}
+  return (i?f.toFixed(2):f)+" "+u[i];
+}
+function dur(sec){
+  if(!sec) return "—";
+  if(sec>3600) return (sec/3600).toFixed(1)+" 小时";
+  if(sec>60) return Math.floor(sec/60)+" 分 "+Math.round(sec%60)+" 秒";
+  return Math.round(sec)+" 秒";
+}
+
+function renderAlgos(){
+  $("#algos").innerHTML = ALGOS.map(a=>
+    '<div class="algo'+(S.algo===a.id?' sel':'')+'" data-algo="'+a.id+'"><b>'+a.name+'</b><span>'+a.desc+'</span></div>'
+  ).join("");
+  document.querySelectorAll("[data-algo]").forEach(el=>el.onclick=()=>{
+    S.algo=el.dataset.algo; renderAlgos(); $("#customWrap").style.display = S.algo==="custom"?"":"none";
+    refreshPlan();
+  });
+}
+
+function selectDev(d){
+  S.dev=d; S.confirm=d.confirm||"";
+  document.querySelectorAll(".dev").forEach(el=>el.classList.toggle("sel", el.dataset.path===d.path));
+  $("#confirmToken").textContent = d.confirm || d.name;
+  refreshPlan();
+}
+
+async function loadDevs(){
+  $("#devs").innerHTML='<div class="hint">正在读取磁盘列表…</div>';
+  const r = await api("/api/devices");
+  const list = r.devices||[];
+  let html = list.map(d=>{
+    const cls = "dev"+(d.system?" sys":"");
+    return '<div class="'+cls+'" data-path="'+esc(d.path)+'"><div>'+
+      '<div class="nm">'+esc(d.name)+' '+(d.system?'<span class="tag sys">系统盘</span>':'')+
+      (d.removable?'<span class="tag rem">可移动</span>':'')+'</div>'+
+      '<div class="meta">'+esc(d.model||"")+' · '+(d.serial?("SN "+esc(d.serial)):"无序列号")+'</div>'+
+      '</div><div class="sz">'+fmtBytes(d.size)+'</div></div>';
+  }).join("");
+  if(!list.length) html='<div class="hint">没有枚举到磁盘'+(r.error?"（"+esc(r.error)+"）":"")+'。可直接填文件/镜像路径。</div>';
+  $("#devs").innerHTML=html;
+  document.querySelectorAll(".dev").forEach(el=>{
+    if(el.classList.contains("sys")) return;
+    el.onclick=()=>{
+      const d=list.find(x=>x.path===el.dataset.path);
+      api("/api/plan",{path:d.path,algo:S.algo,passes:customN()}).then(pr=>{
+        if(!pr.ok){ toast(pr.error,"err"); return; }
+        selectDev({path:d.path,name:pr.device.name,model:pr.device.model,serial:pr.device.serial,
+          size:pr.device.size,kind:pr.device.kind,system:pr.device.system,confirm:pr.confirm,passes:pr.passes,estimate:pr.estimate_sec});
+        el.classList.add("sel");
+      });
+    };
+  });
+}
+
+function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function customN(){ const v=parseInt($("#customPasses").value,10); return isNaN(v)?3:v; }
+
+async function refreshPlan(){
+  if(!S.dev){ $("#planBox").textContent="选择目标后这里会显示：容量、预计时长、要写哪些图案。"; return; }
+  const pr = await api("/api/plan",{path:S.dev.path,algo:S.algo,passes:customN()});
+  if(!pr.ok){ $("#planBox").textContent = pr.error; return; }
+  S.dev = Object.assign({}, S.dev, pr.device, {confirm: pr.confirm, passes: pr.passes, estimate: pr.estimate_sec});
+  $("#confirmToken").textContent = pr.confirm;
+  const warn = pr.system ? '<div class="dangerbox">系统盘：程序拒绝擦除。</div>' :
+    (S.dev.kind!=="file" ? '<div class="warnbox">设备目标：写入只按整盘顺序覆盖，盘上所有分区都会消失。确认前请确认盘符与序列号。</div>' : '');
+  $("#planBox").innerHTML = '<b>'+esc(S.dev.name)+'</b> · '+fmtBytes(S.dev.size)+' · '+pr.passes.length+' 趟（'+
+    pr.passes.join(" → ")+'）· 预计 '+dur(pr.estimate_sec||0)+warn;
+  updateStart();
+}
+
+function updateStart(){
+  const typed = $("#confirmInput").value.trim();
+  const ok = S.dev && !S.dev.system && S.confirm && typed === S.confirm && !S.started;
+  $("#startBtn").disabled = !ok;
+}
+
+async function start(){
+  if(!S.dev) return;
+  const body = {path:S.dev.path, confirm:$("#confirmInput").value.trim(), algo:S.algo,
+    passes: S.algo==="custom"?customN():3, verify:$("#verify").value, notes:$("#notes").value.trim()};
+  const r = await api("/api/start", body);
+  if(!r.ok){ toast(r.error,"err"); return; }
+  S.started=true; $("#startBtn").disabled=true; $("#abortBtn").disabled=false;
+  $("#certCard").classList.add("hidden");
+  toast("已开始，正在写盘…","ok");
+  poll();
+}
+
+async function poll(){
+  clearTimeout(S.poll);
+  const j = await api("/api/job");
+  renderJob(j);
+  S.poll = setTimeout(poll, 500);
+}
+
+function renderJob(j){
+  const p = j.progress||{};
+  $("#barFill").style.width = (p.total_all? (p.done/p.total_all*100):0).toFixed(1)+"%";
+  $("#stPhase").textContent = ({write:"写入",verify:"校验",done:"完成",error:"失败",aborted:"中止"}[p.phase])||"—";
+  $("#stPass").textContent = p.passes? (p.pass+"/"+p.passes):"—";
+  $("#stPct").textContent = p.total_all? (p.done/p.total_all*100).toFixed(1)+"%":"—";
+  $("#stRate").textContent = p.rate? fmtBytes(Math.round(p.rate))+"/s":"—";
+  $("#stEta").textContent = p.eta_sec? dur(p.eta_sec):"—";
+  if(Array.isArray(j.logs)&&j.logs.length) $("#log").textContent = j.logs.join("\n");
+  $("#log").scrollTop = $("#log").scrollHeight;
+  if(!j.active){
+    $("#abortBtn").disabled=true;
+    if(j.cert){
+      $("#certCard").classList.remove("hidden");
+      $("#certPath").textContent = j.cert_path||"";
+    }
+    if(j.error && j.error!=="已中止") toast(j.error,"err");
+  }
+  if(p.phase==="done"||j.error) S.started=false;
+}
+
+$("#refreshDevs").onclick = loadDevs;
+$("#usePath").onclick = async ()=>{
+  const path = $("#manualPath").value.trim();
+  if(!path){ toast("先填一个路径","err"); return; }
+  const pr = await api("/api/plan",{path:path,algo:S.algo,passes:customN()});
+  if(!pr.ok){ toast(pr.error,"err"); return; }
+  selectDev({path:path,name:pr.device.name,model:pr.device.model,serial:pr.device.serial,size:pr.device.size,
+    kind:pr.device.kind,system:pr.device.system,confirm:pr.confirm,passes:pr.passes,estimate:pr.estimate_sec});
+  document.querySelectorAll(".dev").forEach(el=>el.classList.remove("sel"));
+};
+$("#confirmInput").oninput = updateStart;
+$("#startBtn").onclick = start;
+$("#abortBtn").onclick = async ()=>{ const r=await api("/api/abort",{}); toast(r.ok?"已请求中止（已写部分保持覆盖）":"没有正在跑的任务", r.ok?"ok":"err"); };
+$("#dlJson").onclick = ()=>{ location.href="/api/cert?download=1"; };
+$("#openHtml").onclick = ()=>{ window.open("/api/cert?format=html","_blank"); };
+$("#verify").onchange = refreshPlan;
+$("#customPasses").oninput = refreshPlan;
+
+renderAlgos();
+loadDevs();
+poll();
+</script>
+</body>
+</html>

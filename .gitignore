@@ -1,0 +1,5 @@
+/wipekit
+/wipekit.exe
+*.apfslens-orig
+wipe-*.json
+wipe-*.html

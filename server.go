@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"runtime"
 	"strings"
@@ -39,6 +40,14 @@ var (
 	jobMu sync.Mutex
 	job   = &Job{}
 )
+
+// currentJob 取当前任务指针；所有读 job 的地方都走它，避免与 startJob 的
+// `job = j` 并发读写同一个变量（-race 下这是明确的数据竞争）。
+func currentJob() *Job {
+	jobMu.Lock()
+	defer jobMu.Unlock()
+	return job
+}
 
 func (j *Job) snapshot() map[string]any {
 	j.mu.Lock()
@@ -99,18 +108,23 @@ func startJob(d Device, algo string, custom int, verify string, certPath, notes 
 				j.mu.Unlock()
 			}
 		}()
-		f, err := OpenTarget(&j.dev, force)
+		j.mu.Lock()
+		dev := j.dev
+		j.mu.Unlock()
+		// OpenTarget 会回填真实容量：在局部副本上做，最后再在锁里写回，
+		// 否则 /api/job 的 snapshot 会与这里的写入撞上（数据竞争）
+		f, err := OpenTarget(&dev, force)
 		if err != nil {
 			j.fail(err)
 			return
 		}
 		defer func() { f.Close(); releaseHeldVolumes() }()
 		j.mu.Lock()
-		sz := j.dev.Size
+		j.dev.Size = dev.Size
 		j.mu.Unlock()
-		j.logf("目标已打开，容量 %s", human(sz))
+		j.logf("目标已打开，容量 %s", human(dev.Size))
 
-		res, err := Wipe(f, j.dev.Size, passes, WipeOptions{Size: j.dev.Size, VerifyMode: verify, Key: key}, j.abort, func(p Progress) {
+		res, err := Wipe(f, dev.Size, passes, WipeOptions{Size: dev.Size, VerifyMode: verify, Key: key}, j.abort, func(p Progress) {
 			j.mu.Lock()
 			j.progress = p
 			j.mu.Unlock()
@@ -129,16 +143,20 @@ func startJob(d Device, algo string, custom int, verify string, certPath, notes 
 			j.fail(err)
 			return
 		}
-		cert := NewCert(j.dev, algo, passes, res, verify, key, notes)
+		j.mu.Lock()
+		dev = j.dev
+		j.mu.Unlock()
+		cert := NewCert(dev, algo, passes, res, verify, key, notes)
 		path := certPath
 		if path == "" {
-			path = DefaultCertPath(j.dev)
+			path = DefaultCertPath(dev)
 		}
 		if err := WriteCert(cert, path); err != nil {
 			j.logf("证书写入失败：%v（擦除本身已完成）", err)
 		} else {
 			j.logf("证书已写出：%s", path)
 		}
+		InvalidateDeviceCache()
 		j.mu.Lock()
 		j.cert = &cert
 		j.certPath = path
@@ -276,16 +294,17 @@ func serve(port int, openBrowser bool) error {
 		writeJSON(w, map[string]any{"ok": true})
 	})
 	mux.HandleFunc("/api/job", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, job.snapshot())
+		writeJSON(w, currentJob().snapshot())
 	})
 	mux.HandleFunc("/api/abort", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"ok": abortJob()})
 	})
 	mux.HandleFunc("/api/cert", func(w http.ResponseWriter, r *http.Request) {
-		job.mu.Lock()
-		c := job.cert
-		path := job.certPath
-		job.mu.Unlock()
+		j := currentJob()
+		j.mu.Lock()
+		c := j.cert
+		path := j.certPath
+		j.mu.Unlock()
 		if c == nil {
 			http.Error(w, "还没有证书", http.StatusNotFound)
 			return
@@ -296,7 +315,10 @@ func serve(port int, openBrowser bool) error {
 			return
 		}
 		if r.URL.Query().Get("download") == "1" {
-			w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filepathBase(path)))
+			// 文件名可能是中文（目标名 → 证书名）：按 RFC 5987 编码，
+			// 别用 %q 直接塞进头里（那会变成 \u 转义，浏览器认不出）
+			base := filepathBase(path)
+			w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(base))
 		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		b, _ := json.MarshalIndent(c, "", "  ")

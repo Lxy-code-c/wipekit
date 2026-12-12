@@ -185,20 +185,21 @@ func Wipe(t *os.File, size int64, passes []PassSpec, opt WipeOptions, abort <-ch
 		if err != nil {
 			return res, err
 		}
-		if err := writePass(t, size, buf, func(n int64) {
+		n, werr := writePass(t, size, buf, func(n int64) {
 			doneAll = startDone + n
 			report(prog, Progress{
 				Phase: "write", Pass: i + 1, Passes: len(passes), PassName: ps.Name,
 				Done: startDone + n, PassDone: n, Total: size, TotalAll: totalAll,
 				Rate: rateOf(doneAll, passStart), ETA: etaOf(doneAll, totalAll, passStart), At: time.Now().Unix(),
 			}, passStart)
-		}, abort); err != nil {
-			if errors.Is(err, ErrAborted) {
-				return res, err
+		}, abort)
+		res.Written += n
+		if werr != nil {
+			if errors.Is(werr, ErrAborted) {
+				return res, werr
 			}
-			return res, fmt.Errorf("第 %d 趟（%s）写入失败：%w", i+1, ps.Name, err)
+			return res, fmt.Errorf("第 %d 趟（%s）写入失败：%w", i+1, ps.Name, werr)
 		}
-		res.Written += size
 		doneAll = startDone + size
 
 		if ps.Verify {
@@ -326,14 +327,16 @@ func fillBuffer(p Pattern, n int, key []byte, pass int) ([]byte, error) {
 	return nil, fmt.Errorf("未知图案：%s", p.Kind)
 }
 
-func writePass(t *os.File, size int64, buf []byte, onProg func(int64), abort <-chan struct{}) error {
+// writePass 返回「实际写到介质上的字节数」，中止时调用方要把它算进已写量：
+// 证书里写的必须是事实，不能因为没跑完就当作 0。
+func writePass(t *os.File, size int64, buf []byte, onProg func(int64), abort <-chan struct{}) (int64, error) {
 	if _, err := t.Seek(0, io.SeekStart); err != nil {
-		return err
+		return 0, err
 	}
 	var written int64
 	for written < size {
 		if cancelled(abort) {
-			return ErrAborted
+			return written, ErrAborted
 		}
 		n := int64(len(buf))
 		if size-written < n {
@@ -342,17 +345,17 @@ func writePass(t *os.File, size int64, buf []byte, onProg func(int64), abort <-c
 		m, err := t.Write(buf[:n])
 		written += int64(m)
 		if err != nil {
-			return err
+			return written, err
 		}
 		if m == 0 {
-			return io.ErrShortWrite
+			return written, io.ErrShortWrite
 		}
 		if onProg != nil {
 			onProg(written)
 		}
 	}
 	// 落到介质上再进下一步：不 Sync 的话"写完"可能还在页缓存里
-	return t.Sync()
+	return written, t.Sync()
 }
 
 // verifyPass 用「写入时那一块真实的期望数据」做比对。

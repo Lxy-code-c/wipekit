@@ -43,6 +43,8 @@ func main() {
 		cliVerify(os.Args[2:])
 	case "describe":
 		cliDescribe(os.Args[2:])
+	case "cert":
+		cliCert(os.Args[2:])
 	case "version", "-v", "--version":
 		fmt.Printf("WipeKit 数据擦除系统 v%s（%s/%s）\n", appVersion, runtime.GOOS, runtime.GOARCH)
 	default:
@@ -60,6 +62,7 @@ func usage() {
   wipekit wipe --target <路径> --confirm <确认串> [选项]
   wipekit verify --target <路径>        回读检查当前内容是否全零（擦完抽查用）
   wipekit serve [--port 8787]          打开图形界面（本机网页，只监听 127.0.0.1）
+  wipekit cert --check <证书.json>      复核证书摘要（字段被改过就会报不一致）
   wipekit version
 
 wipe 选项：
@@ -161,6 +164,11 @@ func cliVerify(args []string) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
+	if *mode == "off" {
+		// 抽查命令里"不校验"没有意义，别让它悄悄按 full 跑
+		fmt.Fprintln(os.Stderr, "verify 子命令只接受 full 或 sample")
+		os.Exit(2)
+	}
 	// 只读打开：抽查不该有任何写权限
 	f, err := os.Open(d.Path)
 	if err != nil {
@@ -183,6 +191,26 @@ func cliVerify(args []string) {
 	if !rep.OK {
 		os.Exit(3)
 	}
+}
+
+func cliCert(args []string) {
+	fs := flag.NewFlagSet("cert", flag.ExitOnError)
+	check := fs.String("check", "", "要复核的 JSON 证书")
+	fs.Parse(args)
+	if *check == "" {
+		fmt.Fprintln(os.Stderr, "用法：wipekit cert --check <证书.json>")
+		os.Exit(2)
+	}
+	ok, want, got, err := CheckCert(*check)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "复核失败：%v\n", err)
+		os.Exit(1)
+	}
+	if !ok {
+		fmt.Printf("不一致：证书里的摘要 %s，按内容重算应得 %s\n字段被改过，或证书不完整。\n", got, want)
+		os.Exit(3)
+	}
+	fmt.Printf("通过：摘要 %s 与正文一致。\n", got)
 }
 
 func cliWipe(args []string) {
@@ -266,6 +294,7 @@ func cliWipe(args []string) {
 	defer func() { f.Close(); releaseHeldVolumes() }()
 
 	res, err := Wipe(f, d.Size, specs, WipeOptions{Size: d.Size, VerifyMode: verify, Key: key}, abort, prog)
+	InvalidateDeviceCache()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "\n擦除未完成：%v\n", err)
 		if res != nil && res.Written > 0 {

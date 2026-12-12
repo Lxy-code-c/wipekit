@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const appVersion = "1.0.1"
+const appVersion = "1.0.2"
 
 // Cert 是擦除记录。它只陈述「本程序在这台机器上对这些字节做了什么」，
 // 不替任何标准背书：设备是否真的物理销毁旧数据，最终取决于介质与固件。
@@ -83,23 +83,64 @@ func certDigest(c Cert) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// WriteCert 先写临时文件再改名：中途断电/崩溃不会留下一个半截证书。
 func WriteCert(c Cert, path string) error {
 	if path == "" {
 		return nil
 	}
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("创建证书目录失败：%w", err)
+		}
+	}
+	tmp := path + ".tmp"
 	if strings.HasSuffix(strings.ToLower(path), ".html") {
-		f, err := os.Create(path)
+		f, err := os.Create(tmp)
 		if err != nil {
 			return err
 		}
-		defer f.Close()
-		return certTmpl.Execute(f, c)
+		if err := certTmpl.Execute(f, c); err != nil {
+			f.Close()
+			os.Remove(tmp)
+			return err
+		}
+		if err := f.Sync(); err != nil {
+			f.Close()
+			os.Remove(tmp)
+			return err
+		}
+		if err := f.Close(); err != nil {
+			os.Remove(tmp)
+			return err
+		}
+		return os.Rename(tmp, path)
 	}
 	b, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0o644)
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// CheckCert 复核 JSON 证书：重算摘要，任何字段被改过都会对不上。
+func CheckCert(path string) (ok bool, want, got string, err error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return false, "", "", err
+	}
+	var c Cert
+	if err := json.Unmarshal(b, &c); err != nil {
+		return false, "", "", fmt.Errorf("不是有效的 JSON 证书：%w", err)
+	}
+	if c.Schema != "wipekit.cert/v1" {
+		return false, "", "", fmt.Errorf("证书 schema 不是 wipekit.cert/v1（读到 %q）", c.Schema)
+	}
+	want = certDigest(c)
+	return want == c.Digest, want, c.Digest, nil
 }
 
 func DefaultCertPath(d Device) string {
@@ -107,7 +148,35 @@ func DefaultCertPath(d Device) string {
 	if base == "" {
 		base = "target"
 	}
-	return filepath.Join(".", fmt.Sprintf("wipe-%s-%s.json", base, time.Now().Format("20060102-150405")))
+	return filepath.Join(certDir(), fmt.Sprintf("wipe-%s-%s.json", base, time.Now().Format("20060102-150405")))
+}
+
+// certDir 优先当前目录；不可写（比如双击运行在 Program Files 里）就退到家目录，
+// 决不"擦完了却因为写不了证书而什么都不留"。
+func certDir() string {
+	cwd, err := os.Getwd()
+	if err == nil && writableDir(cwd) {
+		return cwd
+	}
+	home, herr := os.UserHomeDir()
+	if herr == nil {
+		d := filepath.Join(home, "WipeKit")
+		if os.MkdirAll(d, 0o755) == nil {
+			return d
+		}
+	}
+	return "."
+}
+
+func writableDir(dir string) bool {
+	f, err := os.CreateTemp(dir, ".wk-probe-*")
+	if err != nil {
+		return false
+	}
+	name := f.Name()
+	f.Close()
+	os.Remove(name)
+	return true
 }
 
 var certTmpl = template.Must(template.New("cert").Funcs(template.FuncMap{

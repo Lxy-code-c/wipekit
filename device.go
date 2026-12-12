@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 )
 
 // Device 是一个可擦除目标。文件/镜像也算一种目标（Kind=file），
@@ -173,9 +175,38 @@ func digitsOnly(s string) bool {
 	return true
 }
 
+// 枚举结果缓存 2 秒：界面上「自定义趟数」每敲一个键都会重算方案，
+// 不缓存的话一次输入能拉起好几次 PowerShell（每次 200–500 ms）。
+var (
+	devCacheMu  sync.Mutex
+	devCache    []Device
+	devCacheAt  time.Time
+	devCacheErr error
+)
+
+const devCacheTTL = 2 * time.Second
+
+func ListDevicesCached() ([]Device, error) {
+	devCacheMu.Lock()
+	defer devCacheMu.Unlock()
+	if time.Since(devCacheAt) < devCacheTTL && devCache != nil {
+		return devCache, devCacheErr
+	}
+	devs, err := ListDevices()
+	devCache, devCacheErr, devCacheAt = devs, err, time.Now()
+	return devs, err
+}
+
+// InvalidateDeviceCache 供「刷新磁盘列表」按钮与擦除结束后强制重读
+func InvalidateDeviceCache() {
+	devCacheMu.Lock()
+	devCacheAt = time.Time{}
+	devCacheMu.Unlock()
+}
+
 // findDevice 在已枚举结果里按路径找；找不到再当文件处理。
 func findDevice(path string) (Device, error) {
-	devs, _ := ListDevices()
+	devs, _ := ListDevicesCached()
 	for _, d := range devs {
 		if d.Path == path {
 			return d, nil

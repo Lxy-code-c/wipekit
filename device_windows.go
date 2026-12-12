@@ -46,39 +46,53 @@ $list=@()
 foreach($d in Get-CimInstance Win32_DiskDrive){
   $list += [pscustomobject]@{
     Number=[int]$d.Index; FriendlyName=$d.Model; SerialNumber=$d.SerialNumber;
-    Size=[int64]$d.Size; MediaType=$d.MediaType; IsSystem=($sysIndex -eq [int]$d.Index);
+    Size=[int64]$d.Size; MediaType=$d.MediaType; IsSystem=($sysIndex -lt 0 -or $sysIndex -eq [int]$d.Index);
     BusType=$d.InterfaceType; Letters=@(Letters ([int]$d.Index))
   }
 }
 $list | ConvertTo-Json -Compress -Depth 4
 `
 
+func parseDisks(raw string) ([]psDisk, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	if strings.HasPrefix(raw, "[") {
+		var many []psDisk
+		if err := json.Unmarshal([]byte(raw), &many); err != nil {
+			return nil, err
+		}
+		return many, nil
+	}
+	var one psDisk
+	if err := json.Unmarshal([]byte(raw), &one); err != nil {
+		return nil, err
+	}
+	return []psDisk{one}, nil
+}
+
 func ListDevices() ([]Device, error) {
 	ps := powershell()
 	script := "Get-Disk | Select-Object Number,FriendlyName,SerialNumber,Size,MediaType,IsSystem,BusType,@{n='Letters';e={@(Get-Partition -DiskNumber $_.Number | Where-Object DriveLetter | ForEach-Object { $_.DriveLetter+':' })}} | ConvertTo-Json -Compress -Depth 4"
-	out, err := exec.Command(ps, "-NoProfile", "-NonInteractive", "-Command", script).Output()
 	viaWMI := false
-	if err != nil || strings.TrimSpace(string(out)) == "" {
-		// 提权失败：换 WMI 兜底（只读枚举不需要管理员）
-		out, err = exec.Command(ps, "-NoProfile", "-NonInteractive", "-Command", wmiScript).Output()
-		viaWMI = true
-		if err != nil {
-			return nil, fmt.Errorf("读取磁盘列表失败（Get-Disk 与 WMI 都不通，可能缺少 PowerShell）：%v", err)
-		}
-	}
-	raw := strings.TrimSpace(string(out))
 	var many []psDisk
-	var one psDisk
-	switch {
-	case strings.HasPrefix(raw, "["):
-		if err := json.Unmarshal([]byte(raw), &many); err != nil {
-			return nil, fmt.Errorf("解析磁盘列表失败：%v", err)
+	out, err := exec.Command(ps, "-NoProfile", "-NonInteractive", "-Command", script).Output()
+	if err == nil {
+		many, err = parseDisks(string(out))
+	}
+	if err != nil || len(many) == 0 {
+		// Get-Disk 在普通权限下常直接拒绝，或者输出被截成半截 JSON：
+		// 两种都换 WMI 兜底，而不是把解析错误直接甩给用户。
+		out, werr := exec.Command(ps, "-NoProfile", "-NonInteractive", "-Command", wmiScript).Output()
+		if werr != nil {
+			return nil, fmt.Errorf("读取磁盘列表失败（Get-Disk 与 WMI 都不通，可能缺少 PowerShell）：%v", werr)
 		}
-	case raw != "":
-		if err := json.Unmarshal([]byte(raw), &one); err != nil {
-			return nil, fmt.Errorf("解析磁盘列表失败：%v", err)
+		many, err = parseDisks(string(out))
+		if err != nil {
+			return nil, fmt.Errorf("解析磁盘列表失败（WMI 输出不是合法 JSON）：%v", err)
 		}
-		many = []psDisk{one}
+		viaWMI = true
 	}
 	var res []Device
 	for _, d := range many {
@@ -96,7 +110,11 @@ func ListDevices() ([]Device, error) {
 			}
 		}
 		if dev.System {
-			dev.Hint = "系统盘：擦它等于把 Windows 一起擦掉，程序拒绝"
+			if viaWMI {
+				dev.Hint = "系统盘；WMI 兜底读不到系统盘编号时也会保守标记为系统盘并拒绝"
+			} else {
+				dev.Hint = "系统盘：擦它等于把 Windows 一起擦掉，程序拒绝"
+			}
 		} else if viaWMI {
 			dev.Hint = "以普通权限读取：写盘仍需要管理员；列表只用于核对，别据此判断系统盘"
 		}

@@ -192,3 +192,31 @@ func TestCertDigestAndWrite(t *testing.T) {
 		t.Fatal("HTML 证书内容不对")
 	}
 }
+
+// 快路径必须与「逐字节按 (phase+i)%L」的朴素定义完全等价：
+// 抽样校验传入的 phase 不是块边界，写错这里会让随机图案整段误报。
+func TestCompareMismatchPhases(t *testing.T) {
+	const L = 8
+	expect := make([]byte, L)
+	for i := range expect {
+		expect[i] = byte(i*7 + 3)
+	}
+	for phase := int64(0); phase < 3*L; phase++ {
+		for n := 0; n <= 3*L+2; n++ {
+			got := make([]byte, n)
+			for i := range got {
+				got[i] = expect[(phase+int64(i))%L]
+			}
+			if d := compareMismatch(got, expect, phase); d != 0 {
+				t.Fatalf("phase=%d n=%d 正确数据被判 %d 字节不一致", phase, n, d)
+			}
+			if n > 0 {
+				bad := append([]byte(nil), got...)
+				bad[n/2] ^= 0xFF
+				if d := compareMismatch(bad, expect, phase); d != 1 {
+					t.Fatalf("phase=%d n=%d 改 1 字节却报 %d", phase, n, d)
+				}
+			}
+		}
+	}
+}

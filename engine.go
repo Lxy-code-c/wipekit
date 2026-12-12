@@ -8,6 +8,7 @@ package main
 //   - 校验默认整段回读，样本模式必须由调用方显式选择。
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -197,7 +198,7 @@ func Wipe(t *os.File, size int64, passes []PassSpec, opt WipeOptions, abort <-ch
 			report(prog, Progress{
 				Phase: "write", Pass: i + 1, Passes: len(passes), PassName: ps.Name,
 				Done: startDone + n, PassDone: n, Total: size, TotalAll: totalAll,
-				Rate: rateOf(doneAll, passStart), ETA: etaOf(doneAll, totalAll, passStart), At: time.Now().Unix(),
+				Rate: rateOf(n, passStart), ETA: etaSeconds(totalAll-(startDone+n), rateOf(n, passStart)), At: time.Now().Unix(),
 			}, passStart)
 		}, abort)
 		res.Written += n
@@ -215,13 +216,14 @@ func Wipe(t *os.File, size int64, passes []PassSpec, opt WipeOptions, abort <-ch
 				mode = "full"
 			}
 			if mode != "off" {
+				verifyStart := time.Now()
 				rep, err := verifyPass(t, size, buf, mode, func(checked int64) {
 					report(prog, Progress{
 						Phase: "verify", Pass: i + 1, Passes: len(passes), PassName: ps.Name,
 						// 本趟已经写完，全局进度不能倒退回去：Done 用写完的值，PassDone 表校验
 						Done: startDone + size, PassDone: checked, Total: size, TotalAll: totalAll,
 						Msg:  fmt.Sprintf("校验中 %s / %s", human(checked), human(size)),
-						Rate: rateOf(checked, time.Now()), At: time.Now().Unix(),
+						Rate: rateOf(checked, verifyStart), ETA: etaSeconds(size-checked, rateOf(checked, verifyStart)), At: time.Now().Unix(),
 					}, passStart)
 				}, abort)
 				if err != nil {
@@ -272,12 +274,11 @@ func rateOf(n int64, since time.Time) float64 {
 	return float64(n) / d
 }
 
-func etaOf(done, total int64, since time.Time) int64 {
-	rate := rateOf(done, since)
-	if rate <= 0 {
+func etaSeconds(remaining int64, rate float64) int64 {
+	if rate <= 0 || remaining <= 0 {
 		return 0
 	}
-	return int64(float64(total-done) / rate)
+	return int64(float64(remaining) / rate)
 }
 
 // report 做节流：进度回调最多每 100 ms 一次，避免刷爆网页和日志。
@@ -344,6 +345,10 @@ func writePass(t *os.File, size int64, buf []byte, onProg func(int64), abort <-c
 	var written int64
 	for written < size {
 		if cancelled(abort) {
+			// 中止前先落盘：证书写「已写 N 字节」，这 N 字节必须真的在介质上
+			if serr := t.Sync(); serr != nil {
+				return written, serr
+			}
 			return written, ErrAborted
 		}
 		n := int64(len(buf))
@@ -473,10 +478,38 @@ func compareMismatch(got, expect []byte, phase int64) int64 {
 		ph += L
 	}
 	var diff int64
-	for i := 0; i < len(got); i++ {
-		if got[i] != expect[(ph+int64(i))%L] {
+	i := 0
+	// 先补齐到图案块边界，之后整块用 memcmp（bytes.Equal）走快路径。
+	// 校验成功是常态：逐字节比较 100 GB 会把校验拖成瓶颈，这里能快一个量级。
+	if ph != 0 {
+		n := L - ph
+		if n > int64(len(got)) {
+			n = int64(len(got))
+		}
+		for ; int64(i) < n; i++ {
+			if got[i] != expect[ph+int64(i)] {
+				diff++
+			}
+		}
+		ph = 0
+	}
+	for ; i+len(expect) <= len(got); i += len(expect) {
+		seg := got[i : i+len(expect)]
+		if bytes.Equal(seg, expect) {
+			continue
+		}
+		for j := range seg {
+			if seg[j] != expect[j] {
+				diff++
+			}
+		}
+	}
+	t := 0
+	for ; i < len(got); i++ {
+		if got[i] != expect[int64(t)%L] {
 			diff++
 		}
+		t++
 	}
 	return diff
 }

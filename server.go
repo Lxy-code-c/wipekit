@@ -276,6 +276,10 @@ func serve(port int, openBrowser bool) error {
 			"passes": names, "estimate_sec": estimate(d.Size, len(passes)), "system": d.System})
 	})
 	mux.HandleFunc("/api/start", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "只接受 POST", http.StatusMethodNotAllowed)
+			return
+		}
 		var req struct {
 			Path    string `json:"path"`
 			Confirm string `json:"confirm"`
@@ -316,6 +320,10 @@ func serve(port int, openBrowser bool) error {
 		writeJSON(w, currentJob().snapshot())
 	})
 	mux.HandleFunc("/api/abort", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "只接受 POST", http.StatusMethodNotAllowed)
+			return
+		}
 		writeJSON(w, map[string]any{"ok": abortJob()})
 	})
 	mux.HandleFunc("/api/cert", func(w http.ResponseWriter, r *http.Request) {
@@ -344,6 +352,15 @@ func serve(port int, openBrowser bool) error {
 		w.Write(b)
 	})
 	mux.HandleFunc("/api/quit", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "只接受 POST", http.StatusMethodNotAllowed)
+			return
+		}
+		if currentJob().snapshot()["active"] == true {
+			// 擦到一半退进程只会留下一个半覆盖、没证书的盘
+			http.Error(w, "正在擦除，先中止并等证书写出再退出", http.StatusConflict)
+			return
+		}
 		writeJSON(w, map[string]any{"ok": true})
 		go func() { time.Sleep(300 * time.Millisecond); os.Exit(0) }()
 	})

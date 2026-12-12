@@ -228,7 +228,13 @@ async function loadDevs(){
     el.onclick=()=>{
       const d=list.find(x=>x.path===el.dataset.path);
       api("/api/plan",{path:d.path,algo:S.algo,passes:customN()}).then(pr=>{
-        if(!pr.ok){ toast(pr.error,"err"); return; }
+        if(!pr.ok){
+          // 新目标规划失败时不能保留上一个目标的路径与确认串，
+          // 否则「开始」会拿着旧目标继续擦
+          S.dev=null; S.confirm=""; $("#confirmInput").value="";
+          $("#confirmToken").textContent="（先选目标）"; $("#startBtn").disabled=true;
+          toast(pr.error,"err"); return;
+        }
         selectDev({path:d.path,name:pr.device.name,model:pr.device.model,serial:pr.device.serial,
           size:pr.device.size,kind:pr.device.kind,system:pr.device.system,letters:pr.device.letters,confirm:pr.confirm,
           passes:pr.passes,estimate:pr.estimate_sec}, true);
@@ -289,6 +295,8 @@ async function poll(){
 }
 
 function renderJob(j){
+  const wasActive = S.wasActive;
+  S.wasActive = !!j.active;
   const p = j.progress||{};
   $("#barFill").style.width = (p.total_all? (p.done/p.total_all*100):0).toFixed(1)+"%";
   $("#stPhase").textContent = ({write:"写入",verify:"校验",done:"完成",error:"失败",aborted:"已中止"}[p.phase])||"—";
@@ -309,7 +317,11 @@ function renderJob(j){
     if(j.error && j.error!=="已中止") toast(j.error,"err");
   }
   if(p.phase==="done"||j.error) S.started=false;
-  // 任务结束后按当前确认串重新判定「开始」按钮：以前只有重新敲字才会解锁
+  // 任务结束后必须重新输入确认串：擦过一遍的盘可能是半覆盖状态，
+  // 不该保留上次的确认直接再点一次
+  if(!j.active && wasActive){
+    $("#confirmInput").value=""; S.confirm=S.confirm||""; toast("任务已结束，请核对证书；要继续操作请重新输入确认串","");
+  }
   if(!j.active) updateStart();
 }
 

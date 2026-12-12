@@ -1,3 +1,12 @@
+## 1.0.5
+- **Windows 判盘不再"认不出就放行"**：WMI 兜底拿不到系统盘编号时，旧逻辑把所有盘 `IsSystem=false`，等于给系统盘开了绿灯。现在 `sysIndex < 0` 时保守标记为系统盘并拒绝；Get-Disk 输出半截 JSON/解析失败也改走 WMI，不再直接报解析错误。
+- **中途退出进程被拦住**：`/api/quit` 在任务进行中返回 409，避免留下半覆盖、没证书的盘；`start/abort/quit` 只接受 POST，带口令的 GET 链接不能触发擦除或退出。
+- **中止也算数**：`writePass` 中止前先 `Sync`，证书里的"已写 N 字节"确实落在介质上。
+- **校验快路径**：`compareMismatch` 对齐到图案块边界后用 `bytes.Equal` 整块比较，健康盘整段校验不再逐字节；新增相位等价测试覆盖 0–3 个块长、0–26 字节、任意相位与单字节损坏。
+- **进度速率/ETA 修正**：写入阶段的速率改为按"本趟已写"算，不再把前几趟的字节算进本趟速度；校验阶段不再用 `time.Now()` 当起点（原来速率恒为 0）。
+- 界面：点击新盘但规划失败时清空旧目标与确认串（否则会拿旧盘路径继续擦）；任务结束后清空确认输入框，必须重新输入才能再点开始。
+- 复测：`go vet` + `go test -race` 全过；Windows 三架构编译 + vet；服务端实测 1 GB 任务进行中 `quit` 返回 409、`abort` 后 phase=aborted、证书 written=1073741824、`cert --check` 通过；空闲时 quit 正常退出。
+
 ## 1.0.4
 - **Linux 补分区枚举**：以前只列整盘（`/dev/sda`、`/dev/nvme0n1`），看不到 `sda1`/`nvme0n1p2`。现在按 `/sys/block/<盘>/<分区>` 列出分区，标 `partition` 类型并标出系统分区；顺手修了「系统盘提示被权限提示覆盖」的顺序错误。实测 `/tmp/wk list` 已出现 `/dev/pmem0p1 893.00 MB partition`。
 - **macOS 不再依赖系统语言**：`diskutil info` 的文本键名在中文系统里是「磁盘大小」，原解析读不到容量。改为 `diskutil info -plist`（新增 `parseDiskutilPlist`/`diskInfoFromPlist`），并用 `diskutil list` 收节点、`ParentWholeDisk` 标记系统盘。

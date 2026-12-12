@@ -14,12 +14,15 @@ import (
 	"time"
 )
 
-const appVersion = "1.0.2"
+const appVersion = "1.0.3"
 
 // Cert 是擦除记录。它只陈述「本程序在这台机器上对这些字节做了什么」，
 // 不替任何标准背书：设备是否真的物理销毁旧数据，最终取决于介质与固件。
 type Cert struct {
-	Schema       string         `json:"schema"`
+	Schema string `json:"schema"`
+	// Status: completed / aborted / failed —— 中途停下也必须留一份如实记录
+	Status       string         `json:"status"`
+	Error        string         `json:"error,omitempty"`
 	Tool         string         `json:"tool"`
 	Version      string         `json:"version"`
 	GeneratedAt  time.Time      `json:"generated_at"`
@@ -57,7 +60,7 @@ func NewCert(d Device, algo string, passes []PassSpec, res *Result, verifyMode s
 		pnames = append(pnames, p.Name)
 	}
 	c := Cert{
-		Schema: "wipekit.cert/v1", Tool: "WipeKit 数据擦除系统", Version: appVersion,
+		Schema: "wipekit.cert/v1", Status: "completed", Tool: "WipeKit 数据擦除系统", Version: appVersion,
 		GeneratedAt: time.Now(), Operator: op, Notes: notes,
 		Target: d, Algo: algo, Passes: pnames, PatternSum: res.PatternSum,
 		VerifyMode: verifyMode, Written: res.Written,
@@ -71,9 +74,13 @@ func NewCert(d Device, algo string, passes []PassSpec, res *Result, verifyMode s
 		// 只放指纹：密钥本身不进证书，否则"随机"图案可以被复现
 		c.RandomKeySum = hex.EncodeToString(sum[:])[:16]
 	}
-	c.Digest = certDigest(c)
+	c.Seal()
 	return c
 }
+
+// Seal 重算摘要。改了 Status/Error 之后必须再封一次，否则证书里的摘要
+// 还是「完成」状态时的，cert --check 会直接判不一致。
+func (c *Cert) Seal() { c.Digest = certDigest(*c) }
 
 // certDigest 对证书正文做摘要，手改字段会对不上。
 func certDigest(c Cert) string {
@@ -198,10 +205,14 @@ var certTmpl = template.Must(template.New("cert").Funcs(template.FuncMap{
  th{background:#f5f7fa;width:190px;font-weight:600}
  .ok{color:#0a7a4b;font-weight:600} .bad{color:#b3261e;font-weight:600}
  code{font:12px ui-monospace,Menlo,Consolas,monospace;word-break:break-all}
+ .warn{background:#fff4e5;border:1px solid #f0b400;color:#7a4b00;padding:10px 12px;border-radius:8px;font-size:13px;margin:14px 0}
  .foot{margin-top:28px;padding-top:14px;border-top:1px solid #dfe3e8;color:#5b6673;font-size:12px}
 </style></head><body>
 <h1>数据擦除证书</h1>
 <div class="sub">由 {{.Tool}} v{{.Version}} 生成 · {{t .GeneratedAt}} · 摘要 <code>{{.Digest}}</code></div>
+{{if ne .Status "completed"}}
+<div class="warn">本次擦除未完成：状态 {{if eq .Status "aborted"}}已中止{{else}}失败{{end}}{{if .Error}} · {{.Error}}{{end}}。下表是停下前真实写过的部分。</div>
+{{end}}
 
 <table>
  <tr><th>目标</th><td>{{.Target.Name}} <code>{{.Target.Path}}</code></td></tr>

@@ -284,3 +284,133 @@ func TestCertAtomicAndTamperDetection(t *testing.T) {
 		t.Fatal("HTML 证书转义形式不对")
 	}
 }
+
+// 进度必须单调：以前校验阶段的 Done 会从"本趟写完"退回"上一趟完成"，
+// 进度条会从 100% 跳回去，看着像在倒退。
+func TestProgressMonotonic(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "p.bin")
+	f, _ := os.Create(p)
+	defer f.Close()
+	size := int64(8 << 20)
+	key := make([]byte, 32)
+	specs, _ := AlgoPasses("dod-e", 0, key)
+	reportMu.Lock()
+	lastReport = time.Time{}
+	reportMu.Unlock()
+	var seen []Progress
+	res, err := Wipe(f, size, specs, WipeOptions{VerifyMode: "sample", Key: key}, nil, func(pg Progress) {
+		seen = append(seen, pg)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var last int64
+	for _, pg := range seen {
+		if pg.Done < last {
+			t.Fatalf("进度倒退：%d → %d（phase=%s pass=%d）", last, pg.Done, pg.Phase, pg.Pass)
+		}
+		last = pg.Done
+	}
+	if len(seen) == 0 || seen[len(seen)-1].Phase != "done" || seen[len(seen)-1].Done != size*3 {
+		t.Fatalf("结束进度不对：%+v", seen)
+	}
+	if res.Written != size*3 {
+		t.Fatalf("写入总量 %d", res.Written)
+	}
+	_ = res
+}
+
+// 证书是外部文件：任意字节都不能让复核过程 panic。
+func FuzzCheckCert(f *testing.F) {
+	f.Add([]byte(`{"schema":"wipekit.cert/v1","digest":"x"}`))
+	f.Add([]byte(`{}`))
+	f.Add([]byte(`not json`))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		path := filepath.Join(t.TempDir(), "c.json")
+		if err := os.WriteFile(path, b, 0o644); err != nil {
+			t.Skip()
+		}
+		_, _, _, _ = CheckCert(path)
+	})
+}
+
+// 读取接口也必须带口令：以前 GET /api/job 谁都能读。
+func TestGuardRequiresTokenOnRead(t *testing.T) {
+	serveSecret = "s3cret"
+	hit := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/job", func(w http.ResponseWriter, r *http.Request) { hit++; w.Write([]byte(`{}`)) })
+	h := guardHandler(mux)
+
+	for _, tc := range []struct {
+		name, url, hdr string
+		want           int
+	}{
+		{"无线索 GET", "http://127.0.0.1:8787/api/job", "", 403},
+		{"错误口令 GET", "http://127.0.0.1:8787/api/job?tk=bad", "", 403},
+		{"查询串 GET", "http://127.0.0.1:8787/api/job?tk=s3cret", "", 200},
+		{"头部 GET", "http://127.0.0.1:8787/api/job", "s3cret", 200},
+	} {
+		req := httptest.NewRequest("GET", tc.url, nil)
+		if tc.hdr != "" {
+			req.Header.Set("X-WipeKit-Token", tc.hdr)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != tc.want {
+			t.Fatalf("%s：得到 %d，期望 %d", tc.name, w.Code, tc.want)
+		}
+	}
+	if hit != 2 {
+		t.Fatalf("业务处理被调用 %d 次，期望 2", hit)
+	}
+}
+
+// 中止也必须留下证书：以前 return 在写证书之前，界面上一片空白。
+func TestAbortedWipeLeavesCert(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "a.bin")
+	f, _ := os.Create(p)
+	defer f.Close()
+	size := int64(8 << 20)
+	key := make([]byte, 32)
+	specs, _ := AlgoPasses("gutmann", 0, key)
+	ch := make(chan struct{})
+	close(ch) // 一开始就中止
+	res, err := Wipe(f, size, specs, WipeOptions{VerifyMode: "off", Key: key}, ch, nil)
+	if !errors.Is(err, ErrAborted) {
+		t.Fatalf("应返回 ErrAborted，得到 %v", err)
+	}
+	if res == nil || !res.Aborted {
+		t.Fatalf("Result.Abororted 未置位：%+v", res)
+	}
+	c := NewCert(Device{Path: p, Name: "a.bin", Size: size}, "gutmann", specs, res, "off", key, "t")
+	c.Status = "aborted"
+	c.Seal()
+	if c.Digest == "" {
+		t.Fatal("证书没有摘要")
+	}
+	// 状态也是正文的一部分：改状态摘要必须对不上
+	c2 := c
+	c2.Status = "completed"
+	if certDigest(c2) == c.Digest {
+		t.Fatal("状态未被摘要覆盖")
+	}
+}
+
+func TestCertAbortedRoundTrip(t *testing.T) {
+	res := &Result{Passes: []PassSpec{{Pattern: Pattern{Name: "0x00"}}}, Written: 123, StartedAt: time.Now(), FinishedAt: time.Now(), Aborted: true, PatternSum: "abc"}
+	c := NewCert(Device{Path: "/tmp/x", Name: "x", Size: 100}, "zero", res.Passes, res, "off", nil, "n")
+	c.Status = "aborted"
+	c.Seal()
+	path := filepath.Join(t.TempDir(), "c.json")
+	if err := WriteCert(c, path); err != nil {
+		t.Fatal(err)
+	}
+	ok, want, got, err := CheckCert(path)
+	if err != nil {
+		t.Fatalf("复核失败：%v（want=%s got=%s）", err, want, got)
+	}
+	if !ok {
+		t.Fatal("摘要不一致")
+	}
+}

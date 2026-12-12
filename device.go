@@ -206,11 +206,20 @@ func InvalidateDeviceCache() {
 
 // findDevice 在已枚举结果里按路径找；找不到再当文件处理。
 func findDevice(path string) (Device, error) {
-	devs, _ := ListDevicesCached()
+	devs, lerr := ListDevicesCached()
 	for _, d := range devs {
 		if d.Path == path {
 			return d, nil
 		}
+	}
+	// 长得像设备路径却没被枚举出来：不要退回"普通文件"再给一句
+	// "不是普通文件"，那会让人以为是路径写错，实际多半是权限/枚举被过滤
+	if strings.HasPrefix(path, "/dev/") || strings.HasPrefix(path, `\\.\`) {
+		msg := "这个设备没有被枚举出来，可能是缺少管理员权限，或者它被过滤规则排除了（如 loop/ram/md）"
+		if lerr != nil {
+			msg += "；枚举本身也失败了：" + lerr.Error()
+		}
+		return Device{}, fmt.Errorf("%s", msg)
 	}
 	return FileDevice(path)
 }

@@ -243,7 +243,14 @@ function customN(){ const v=parseInt($("#customPasses").value,10); return isNaN(
 async function refreshPlan(){
   if(!S.dev){ $("#planBox").textContent="选择目标后这里会显示：容量、预计时长、要写哪些图案。"; return; }
   const pr = await api("/api/plan",{path:S.dev.path,algo:S.algo,passes:customN()});
-  if(!pr.ok){ $("#planBox").textContent = pr.error; return; }
+  if(!pr.ok){
+    // 方案失效时必须把选择清空：否则「开始」会拿着上一个目标的路径和确认串去擦
+    S.dev = null; S.confirm = "";
+    $("#planBox").textContent = "方案无效：" + pr.error;
+    $("#confirmToken").textContent = "（先选目标）";
+    $("#startBtn").disabled = true;
+    return;
+  }
   S.dev = Object.assign({}, S.dev, pr.device, {confirm: pr.confirm, passes: pr.passes, estimate: pr.estimate_sec});
   $("#confirmToken").textContent = pr.confirm;
   const warn = pr.system ? '<div class="dangerbox">系统盘：程序拒绝擦除。</div>' :
@@ -317,8 +324,9 @@ $("#usePath").onclick = async ()=>{
 $("#confirmInput").oninput = updateStart;
 $("#startBtn").onclick = start;
 $("#abortBtn").onclick = async ()=>{ const r=await api("/api/abort",{}); toast(r.ok?"已请求中止（已写部分保持覆盖）":"没有正在跑的任务", r.ok?"ok":"err"); };
-$("#dlJson").onclick = ()=>{ location.href="/api/cert?download=1"; };
-$("#openHtml").onclick = ()=>{ window.open("/api/cert?format=html","_blank"); };
+// 导航/新窗口没法带自定义头，口令只能走查询串
+$("#dlJson").onclick = ()=>{ location.href="/api/cert?download=1&tk="+encodeURIComponent(TK); };
+$("#openHtml").onclick = ()=>{ window.open("/api/cert?format=html&tk="+encodeURIComponent(TK),"_blank"); };
 $("#verify").onchange = refreshPlan;
 $("#customPasses").oninput = refreshPlan;
 

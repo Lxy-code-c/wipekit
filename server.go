@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -129,9 +130,35 @@ func startJob(d Device, algo string, custom int, verify string, certPath, notes 
 			j.progress = p
 			j.mu.Unlock()
 		})
+		// 不管跑完、被中止还是中途失败，都留一份如实记录：以前中止/失败
+		// 直接 return，界面上没有任何凭据，等于把"写过多少"抹掉了
+		j.mu.Lock()
+		dev = j.dev
+		j.mu.Unlock()
+		writeCert := func(status, emsg string) {
+			cert := NewCert(dev, algo, passes, res, verify, key, notes)
+			cert.Status = status
+			cert.Error = emsg
+			cert.Seal()
+			path := certPath
+			if path == "" {
+				path = DefaultCertPath(dev)
+			}
+			if werr := WriteCert(cert, path); werr != nil {
+				j.logf("证书写入失败：%v", werr)
+			} else {
+				j.logf("证书已写出：%s（状态 %s）", path, status)
+			}
+			j.mu.Lock()
+			j.cert = &cert
+			j.certPath = path
+			j.mu.Unlock()
+		}
 		if err != nil {
 			if errors.Is(err, ErrAborted) {
+				writeCert("aborted", "")
 				j.logf("已被用户中止（已写入的部分保持覆盖状态）")
+				InvalidateDeviceCache()
 				j.mu.Lock()
 				j.active = false
 				j.err = "已中止"
@@ -140,29 +167,21 @@ func startJob(d Device, algo string, custom int, verify string, certPath, notes 
 				j.mu.Unlock()
 				return
 			}
+			if res != nil {
+				writeCert("failed", err.Error())
+			}
+			InvalidateDeviceCache()
 			j.fail(err)
 			return
 		}
-		j.mu.Lock()
-		dev = j.dev
-		j.mu.Unlock()
-		cert := NewCert(dev, algo, passes, res, verify, key, notes)
-		path := certPath
-		if path == "" {
-			path = DefaultCertPath(dev)
-		}
-		if err := WriteCert(cert, path); err != nil {
-			j.logf("证书写入失败：%v（擦除本身已完成）", err)
-		} else {
-			j.logf("证书已写出：%s", path)
-		}
+		writeCert("completed", "")
 		InvalidateDeviceCache()
 		j.mu.Lock()
-		j.cert = &cert
-		j.certPath = path
 		j.active = false
+		// 完成时全局进度必须是 100%：以前写的是 size，N 趟时只显示 1/N
 		j.progress = Progress{Phase: "done", Pass: len(passes), Passes: len(passes),
-			Done: j.dev.Size, Total: j.dev.Size, TotalAll: j.dev.Size * int64(len(passes)), Msg: "完成"}
+			Done: dev.Size * int64(len(passes)), PassDone: dev.Size,
+			Total: dev.Size, TotalAll: dev.Size * int64(len(passes)), Msg: "完成"}
 		j.mu.Unlock()
 	}()
 	return nil
@@ -353,14 +372,23 @@ func guardHandler(mux *http.ServeMux) http.Handler {
 			http.Error(w, "只接受本机访问", http.StatusForbidden)
 			return
 		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			if r.Header.Get("X-WipeKit-Token") != serveSecret {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			// 读取类接口以前完全不设防：别的网页/本机进程能把 /api/job、/api/cert
+			// 直接 GET 走。现在改成"口令要么在头里，要么在查询串里"——下载链接
+			// 没法带自定义头，所以只能允许查询串这一条路。
+			tok := r.Header.Get("X-WipeKit-Token")
+			if tok == "" {
+				tok = r.URL.Query().Get("tk")
+			}
+			if subtle.ConstantTimeCompare([]byte(tok), []byte(serveSecret)) != 1 {
 				http.Error(w, "缺少本次会话口令（请从界面操作，不要从别的网页调用）", http.StatusForbidden)
 				return
 			}
-			if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
-				http.Error(w, "只接受 JSON 请求", http.StatusUnsupportedMediaType)
-				return
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+					http.Error(w, "只接受 JSON 请求", http.StatusUnsupportedMediaType)
+					return
+				}
 			}
 		}
 		mux.ServeHTTP(w, r)

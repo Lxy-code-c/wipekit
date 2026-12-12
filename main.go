@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"crypto/rand"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -297,8 +298,27 @@ func cliWipe(args []string) {
 	InvalidateDeviceCache()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "\n擦除未完成：%v\n", err)
-		if res != nil && res.Written > 0 {
-			fmt.Printf("已经写入 %s，这部分数据已被覆盖，不会留下可恢复的旧内容。\n", human(res.Written))
+		if res != nil {
+			// 中止/失败也要留证：写过的字节数不能只停在终端上
+			st, emsg := "failed", err.Error()
+			if errors.Is(err, ErrAborted) {
+				st, emsg = "aborted", ""
+			}
+			c := NewCert(d, algo, specs, res, verify, key, notes)
+			c.Status, c.Error = st, emsg
+			c.Seal()
+			cp := certPath
+			if cp == "" {
+				cp = DefaultCertPath(d)
+			}
+			if werr := WriteCert(c, cp); werr != nil {
+				fmt.Fprintf(os.Stderr, "证书写入失败：%v\n", werr)
+			} else {
+				fmt.Printf("证书（状态 %s）：%s\n摘要：%s\n", st, cp, c.Digest)
+			}
+			if res.Written > 0 {
+				fmt.Printf("已经写入 %s，这部分数据已被覆盖，不会留下可恢复的旧内容。\n", human(res.Written))
+			}
 		}
 		os.Exit(5)
 	}

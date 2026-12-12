@@ -130,6 +130,8 @@ func (p Progress) Percent() float64 {
 
 // Result 是擦除结束后要落到证书里的全部事实。
 type Result struct {
+	// Aborted 表示这次没有跑完：证书要照实写「中止」，而不是伪装成完成
+	Aborted    bool
 	Passes     []PassSpec
 	Written    int64
 	Verifies   []VerifyReport
@@ -175,9 +177,14 @@ func Wipe(t *os.File, size int64, passes []PassSpec, opt WipeOptions, abort <-ch
 	totalAll := size * int64(len(passes))
 	var doneAll int64
 
+	abortRes := func() (*Result, error) {
+		res.Aborted = true
+		res.FinishedAt = time.Now()
+		return res, ErrAborted
+	}
 	for i, ps := range passes {
 		if cancelled(abort) {
-			return res, ErrAborted
+			return abortRes()
 		}
 		passStart := time.Now()
 		startDone := doneAll
@@ -196,7 +203,7 @@ func Wipe(t *os.File, size int64, passes []PassSpec, opt WipeOptions, abort <-ch
 		res.Written += n
 		if werr != nil {
 			if errors.Is(werr, ErrAborted) {
-				return res, werr
+				return abortRes()
 			}
 			return res, fmt.Errorf("第 %d 趟（%s）写入失败：%w", i+1, ps.Name, werr)
 		}
@@ -211,14 +218,15 @@ func Wipe(t *os.File, size int64, passes []PassSpec, opt WipeOptions, abort <-ch
 				rep, err := verifyPass(t, size, buf, mode, func(checked int64) {
 					report(prog, Progress{
 						Phase: "verify", Pass: i + 1, Passes: len(passes), PassName: ps.Name,
-						Done: startDone, PassDone: checked, Total: size, TotalAll: totalAll,
+						// 本趟已经写完，全局进度不能倒退回去：Done 用写完的值，PassDone 表校验
+						Done: startDone + size, PassDone: checked, Total: size, TotalAll: totalAll,
 						Msg:  fmt.Sprintf("校验中 %s / %s", human(checked), human(size)),
 						Rate: rateOf(checked, time.Now()), At: time.Now().Unix(),
 					}, passStart)
 				}, abort)
 				if err != nil {
 					if errors.Is(err, ErrAborted) {
-						return res, err
+						return abortRes()
 					}
 					return res, fmt.Errorf("第 %d 趟（%s）校验失败：%w", i+1, ps.Name, err)
 				}

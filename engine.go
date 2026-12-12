@@ -39,9 +39,10 @@ type PassSpec struct {
 func AlgoPasses(algo string, custom int, key []byte) ([]PassSpec, error) {
 	switch algo {
 	case "zero", "zeros":
-		return []PassSpec{{Pattern: Pattern{Name: "全零", Kind: "zero"}}}, nil
+		return []PassSpec{{Pattern: Pattern{Name: "全零", Kind: "zero"}, Verify: true}}, nil
 	case "random", "rand":
-		return []PassSpec{{Pattern: Pattern{Name: "随机", Kind: "random"}}}, nil
+		// 随机图案回读靠的是「写入时那一块缓冲」按同相位比对，而不是重新生成随机数
+		return []PassSpec{{Pattern: Pattern{Name: "随机", Kind: "random"}, Verify: true}}, nil
 	case "dod-e", "dod":
 		// DoD 5220.22-M（E）：0x00 → 0xFF → 随机，每趟后校验
 		return []PassSpec{
@@ -71,6 +72,8 @@ func AlgoPasses(algo string, custom int, key []byte) ([]PassSpec, error) {
 			out = append(out, PassSpec{Pattern: Pattern{Name: fmt.Sprintf("0x%02X", b), Kind: "byte", Byte: b}})
 		}
 		out = append(out, rnd(), rnd(), rnd(), rnd())
+		// 35 趟全量回读等于擦两遍，末趟校验足够证明最终状态
+		out[len(out)-1].Verify = true
 		return out, nil
 	case "custom":
 		if custom < 1 || custom > 128 {
@@ -81,13 +84,15 @@ func AlgoPasses(algo string, custom int, key []byte) ([]PassSpec, error) {
 			// 交替 0x00 / 0xFF / 随机，避免连续同图案对闪存没意义
 			switch i % 3 {
 			case 0:
-				out = append(out, PassSpec{Pattern{Name: "0x00", Kind: "zero"}, true})
+				out = append(out, PassSpec{Pattern: Pattern{Name: "0x00", Kind: "zero"}})
 			case 1:
-				out = append(out, PassSpec{Pattern{Name: "0xFF", Kind: "byte", Byte: 0xFF}, true})
+				out = append(out, PassSpec{Pattern: Pattern{Name: "0xFF", Kind: "byte", Byte: 0xFF}})
 			default:
-				out = append(out, PassSpec{Pattern{Name: "随机", Kind: "random"}, true})
+				out = append(out, PassSpec{Pattern: Pattern{Name: "随机", Kind: "random"}})
 			}
 		}
+		// 自定义趟数可能很大，逐趟全量回读会把时间翻倍；只校验末趟的最终状态
+		out[len(out)-1].Verify = true
 		return out, nil
 	}
 	return nil, fmt.Errorf("不认识的算法：%s", algo)
@@ -206,7 +211,7 @@ func Wipe(t *os.File, size int64, passes []PassSpec, opt WipeOptions, abort <-ch
 					report(prog, Progress{
 						Phase: "verify", Pass: i + 1, Passes: len(passes), PassName: ps.Name,
 						Done: startDone, PassDone: checked, Total: size, TotalAll: totalAll,
-						Msg: fmt.Sprintf("校验中 %s / %s", human(checked), human(size)),
+						Msg:  fmt.Sprintf("校验中 %s / %s", human(checked), human(size)),
 						Rate: rateOf(checked, time.Now()), At: time.Now().Unix(),
 					}, passStart)
 				}, abort)
@@ -230,6 +235,15 @@ func Wipe(t *os.File, size int64, passes []PassSpec, opt WipeOptions, abort <-ch
 		prog(Progress{Phase: "done", Pass: len(passes), Passes: len(passes), Done: totalAll, PassDone: size, Total: size, TotalAll: totalAll, Msg: "完成", At: time.Now().Unix()})
 	}
 	return res, nil
+}
+
+// CheckVerifyMode 校验强度只接受 full / sample / off（空视为 full）。
+func CheckVerifyMode(m string) error {
+	switch m {
+	case "", "full", "sample", "off":
+		return nil
+	}
+	return fmt.Errorf("校验模式只能是 full / sample / off，收到 %q", m)
 }
 
 func cancelled(ch <-chan struct{}) bool {
@@ -396,7 +410,7 @@ func verifyPass(t *os.File, size int64, expect []byte, mode string, onProg func(
 			}
 			rep.Samples++
 			rep.Checked += int64(m)
-			rep.Mismatch += compareMismatch(buf[:m], expect)
+			rep.Mismatch += compareMismatch(buf[:m], expect, off)
 			if onProg != nil {
 				onProg(rep.Checked)
 			}
@@ -419,11 +433,11 @@ func verifyPass(t *os.File, size int64, expect []byte, mode string, onProg func(
 			return rep, err
 		}
 		rep.Checked += int64(m)
-		// 一份图案块在整段里循环使用，按 (off+块内偏移) 取期望字节
-		rep.Mismatch += compareMismatch(buf[:m], expect)
+		// 一份图案块在整段里循环使用，按 (done+块内偏移) 取期望字节
+		rep.Mismatch += compareMismatch(buf[:m], expect, done)
 		done += int64(m)
 		if onProg != nil {
-		onProg(done)
+			onProg(done)
 		}
 		if err == io.EOF || err == io.ErrUnexpectedEOF {
 			break
@@ -436,11 +450,20 @@ func verifyPass(t *os.File, size int64, expect []byte, mode string, onProg func(
 	return rep, nil
 }
 
-// compareMismatch 按块内偏移对齐比较：expect 是循环使用的图案块。
-func compareMismatch(got, expect []byte) int64 {
+// compareMismatch 按绝对偏移相位比较：expect 是循环使用的图案块。
+// phase 是被比较区间起点在图案块里的相位（抽样读必须带，否则随机图案会全线误报）。
+func compareMismatch(got, expect []byte, phase int64) int64 {
+	if len(expect) == 0 {
+		return int64(len(got))
+	}
+	L := int64(len(expect))
+	ph := phase % L
+	if ph < 0 {
+		ph += L
+	}
 	var diff int64
 	for i := 0; i < len(got); i++ {
-		if got[i] != expect[i%len(expect)] {
+		if got[i] != expect[(ph+int64(i))%L] {
 			diff++
 		}
 	}

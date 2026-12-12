@@ -47,6 +47,13 @@ wipekit serve --port 8787             # 图形界面（本机网页）
 
 Windows 直接双击 exe 就是界面；`--confirm` 在界面上是"把确认串原样敲一遍"，不敲对按钮不会亮。
 
+## Windows 上要注意的两件事
+
+1. **擦物理盘要管理员**：写 `\\.\PhysicalDriveN` 需要提权；普通权限只能看列表（走 WMI 兜底）。程序会在写盘前对盘上的卷做
+   `FSCTL_LOCK_VOLUME` + `FSCTL_DISMOUNT_VOLUME`，卷里有页面文件或被程序占用时锁不住，会直接说明原因并拒绝写入（`--force` 才继续）。
+2. **界面只认本机 + 一次性口令**：页面注入一枚会话口令，所有改状态的请求必须带上；`Host` 不是 127.0.0.1 / localhost 一律 403
+   （防 DNS rebinding 把浏览器变成遥控器）。
+
 ## 边界（不夸大）
 
 - 这是**覆盖写**，不是 ATA Secure Erase / NVMe Sanitize。SSD 的备用块、磨损均衡、缓存里的历史副本，

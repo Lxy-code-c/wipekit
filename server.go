@@ -2,7 +2,9 @@ package main
 
 import (
 	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"net"
@@ -27,6 +29,7 @@ type Job struct {
 	logs     []string
 	cert     *Cert
 	certPath string
+	force    bool
 	err      string
 	abort    chan struct{}
 	started  time.Time
@@ -64,7 +67,7 @@ func (j *Job) logf(format string, a ...any) {
 	}
 }
 
-func startJob(d Device, algo string, custom int, verify string, certPath, notes string) error {
+func startJob(d Device, algo string, custom int, verify string, certPath, notes string, force bool) error {
 	jobMu.Lock()
 	defer jobMu.Unlock()
 	if job.active {
@@ -79,32 +82,32 @@ func startJob(d Device, algo string, custom int, verify string, certPath, notes 
 	if err != nil {
 		return err
 	}
-	perPass := 0
-	for _, p := range passes {
-		if p.Verify {
-			perPass++
-		}
+	if err := CheckVerifyMode(verify); err != nil {
+		return err
 	}
-	_ = perPass
-
 	j := &Job{active: true, dev: d, algo: algo, passes: len(passes), verify: verify,
-		abort: make(chan struct{}), started: time.Now()}
+		force: force, abort: make(chan struct{}), started: time.Now()}
 	job = j
 	j.logf("任务开始：%s · %s · %d 趟 · 校验 %s", d.Describe(), algo, len(passes), verify)
 
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				j.mu.Lock(); j.err = fmt.Sprintf("内部错误：%v", r); j.active = false; j.mu.Unlock()
+				j.mu.Lock()
+				j.err = fmt.Sprintf("内部错误：%v", r)
+				j.active = false
+				j.mu.Unlock()
 			}
 		}()
-		f, err := OpenTarget(&j.dev)
+		f, err := OpenTarget(&j.dev, force)
 		if err != nil {
 			j.fail(err)
 			return
 		}
-		defer f.Close()
-		j.mu.Lock(); sz := j.dev.Size; j.mu.Unlock()
+		defer func() { f.Close(); releaseHeldVolumes() }()
+		j.mu.Lock()
+		sz := j.dev.Size
+		j.mu.Unlock()
 		j.logf("目标已打开，容量 %s", human(sz))
 
 		res, err := Wipe(f, j.dev.Size, passes, WipeOptions{Size: j.dev.Size, VerifyMode: verify, Key: key}, j.abort, func(p Progress) {
@@ -113,9 +116,14 @@ func startJob(d Device, algo string, custom int, verify string, certPath, notes 
 			j.mu.Unlock()
 		})
 		if err != nil {
-			if err == ErrAborted {
+			if errors.Is(err, ErrAborted) {
 				j.logf("已被用户中止（已写入的部分保持覆盖状态）")
-				j.mu.Lock(); j.active = false; j.err = "已中止"; j.mu.Unlock()
+				j.mu.Lock()
+				j.active = false
+				j.err = "已中止"
+				j.progress.Phase = "aborted"
+				j.progress.Msg = "已中止"
+				j.mu.Unlock()
 				return
 			}
 			j.fail(err)
@@ -168,12 +176,34 @@ func abortJob() bool {
 
 // ---------------- HTTP 服务 ----------------
 
+// serveSecret 是本次进程的一次性口令：页面注入，所有改状态的请求必须带上。
+// 目的不是防本机用户，而是防「恶意网页把浏览器变成遥控器」——DNS rebinding 能把
+// 127.0.0.1 解析成攻击者域，仅靠监听本机地址挡不住读响应，但 Host 与口令能。
+var serveSecret string
+
+func newServeSecret() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func hostOK(r *http.Request) bool {
+	h := r.Host
+	if i := strings.LastIndex(h, ":"); i > 0 {
+		h = h[:i]
+	}
+	return h == "127.0.0.1" || h == "localhost" || h == "[::1]"
+}
+
 func serve(port int, openBrowser bool) error {
+	serveSecret = newServeSecret()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		w.Write([]byte(uiHTML))
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Write([]byte(strings.Replace(uiHTML, "__WK_TOKEN__", serveSecret, 1)))
 	})
 	mux.HandleFunc("/api/devices", func(w http.ResponseWriter, r *http.Request) {
 		devs, err := ListDevices()
@@ -227,6 +257,10 @@ func serve(port int, openBrowser bool) error {
 			writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
+		if err := CheckVerifyMode(req.Verify); err != nil {
+			writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
 		if err := guardTarget(d, req.Force); err != nil {
 			writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
 			return
@@ -235,7 +269,7 @@ func serve(port int, openBrowser bool) error {
 			writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		if err := startJob(d, req.Algo, req.Passes, req.Verify, "", req.Notes); err != nil {
+		if err := startJob(d, req.Algo, req.Passes, req.Verify, "", req.Notes, req.Force); err != nil {
 			writeJSON(w, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
@@ -286,8 +320,29 @@ func serve(port int, openBrowser bool) error {
 	if openBrowser {
 		openURL(addr)
 	}
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: guardHandler(mux), ReadHeaderTimeout: 10 * time.Second}
 	return srv.Serve(ln)
+}
+
+// guardHandler 是所有接口的统一门：只认本机 Host，改状态的请求必须带本次会话口令。
+func guardHandler(mux *http.ServeMux) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !hostOK(r) {
+			http.Error(w, "只接受本机访问", http.StatusForbidden)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			if r.Header.Get("X-WipeKit-Token") != serveSecret {
+				http.Error(w, "缺少本次会话口令（请从界面操作，不要从别的网页调用）", http.StatusForbidden)
+				return
+			}
+			if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+				http.Error(w, "只接受 JSON 请求", http.StatusUnsupportedMediaType)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func errStr(err error) string {

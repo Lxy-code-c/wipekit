@@ -14,30 +14,30 @@ import (
 	"time"
 )
 
-const appVersion = "1.0.0"
+const appVersion = "1.0.1"
 
 // Cert 是擦除记录。它只陈述「本程序在这台机器上对这些字节做了什么」，
 // 不替任何标准背书：设备是否真的物理销毁旧数据，最终取决于介质与固件。
 type Cert struct {
-	Schema       string    `json:"schema"`
-	Tool         string    `json:"tool"`
-	Version      string    `json:"version"`
-	GeneratedAt  time.Time `json:"generated_at"`
-	Operator     string    `json:"operator,omitempty"`
-	Notes        string    `json:"notes,omitempty"`
-	Target       Device    `json:"target"`
-	Algo         string    `json:"algo"`
-	Passes       []string  `json:"passes"`
-	PatternSum   string    `json:"pattern_fingerprint"`
-	VerifyMode   string    `json:"verify_mode"`
-	Written      int64     `json:"written_bytes"`
-	StartedAt    time.Time `json:"started_at"`
-	FinishedAt   time.Time `json:"finished_at"`
-	DurationSec  float64   `json:"duration_sec"`
+	Schema       string         `json:"schema"`
+	Tool         string         `json:"tool"`
+	Version      string         `json:"version"`
+	GeneratedAt  time.Time      `json:"generated_at"`
+	Operator     string         `json:"operator,omitempty"`
+	Notes        string         `json:"notes,omitempty"`
+	Target       Device         `json:"target"`
+	Algo         string         `json:"algo"`
+	Passes       []string       `json:"passes"`
+	PatternSum   string         `json:"pattern_fingerprint"`
+	VerifyMode   string         `json:"verify_mode"`
+	Written      int64          `json:"written_bytes"`
+	StartedAt    time.Time      `json:"started_at"`
+	FinishedAt   time.Time      `json:"finished_at"`
+	DurationSec  float64        `json:"duration_sec"`
 	Verifies     []VerifyReport `json:"verifies"`
-	Host         HostInfo  `json:"host"`
-	RandomKeySum string    `json:"random_key_fingerprint"`
-	Digest       string    `json:"digest"`
+	Host         HostInfo       `json:"host"`
+	RandomKeySum string         `json:"random_key_fingerprint"`
+	Digest       string         `json:"digest"`
 }
 
 type HostInfo struct {

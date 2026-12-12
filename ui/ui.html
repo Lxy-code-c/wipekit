@@ -155,7 +155,8 @@ SSD / NVMe 的备用块与磨损均衡需要厂商级 Secure Erase 才能覆盖�
 
 <script>
 const $ = s => document.querySelector(s);
-const S = { dev:null, algo:"dod-e", confirm:"", started:false, poll:null };
+const TK = "__WK_TOKEN__";
+const S = { dev:null, algo:"dod-e", confirm:"", started:false, poll:null, busy:false };
 const ALGOS = [
   {id:"dod-e", name:"DoD 5220.22-M (E)", desc:"3 趟：0x00 → 0xFF → 随机，每趟回读校验"},
   {id:"dod-ece", name:"DoD 5220.22-M (ECE)", desc:"7 趟：E 两轮，中间夹 0x96 / 0x69"},
@@ -170,8 +171,12 @@ function toast(msg, kind){
   clearTimeout(t._h); t._h=setTimeout(()=>t.className="toast "+(kind||""),2200);
 }
 async function api(path, body){
-  const opt = body ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)} : {};
+  // 口令由页面注入：别的网页即使能向 127.0.0.1 发请求，也拿不到这串
+  const h = {"X-WipeKit-Token": TK};
+  const opt = body ? {method:"POST",headers:Object.assign({"Content-Type":"application/json"},h),body:JSON.stringify(body)}
+                   : {headers:h};
   const r = await fetch(path, opt);
+  if(!r.ok && r.status===403){ toast("请求被拒绝：口令失效，请重新打开界面","err"); throw new Error("forbidden"); }
   return await r.json();
 }
 function fmtBytes(n){
@@ -197,11 +202,11 @@ function renderAlgos(){
   });
 }
 
-function selectDev(d){
+function selectDev(d, skipRefresh){
   S.dev=d; S.confirm=d.confirm||"";
   document.querySelectorAll(".dev").forEach(el=>el.classList.toggle("sel", el.dataset.path===d.path));
   $("#confirmToken").textContent = d.confirm || d.name;
-  refreshPlan();
+  if(!skipRefresh) refreshPlan();
 }
 
 async function loadDevs(){
@@ -225,9 +230,9 @@ async function loadDevs(){
       api("/api/plan",{path:d.path,algo:S.algo,passes:customN()}).then(pr=>{
         if(!pr.ok){ toast(pr.error,"err"); return; }
         selectDev({path:d.path,name:pr.device.name,model:pr.device.model,serial:pr.device.serial,
-          size:pr.device.size,kind:pr.device.kind,system:pr.device.system,confirm:pr.confirm,passes:pr.passes,estimate:pr.estimate_sec});
-        el.classList.add("sel");
-      });
+          size:pr.device.size,kind:pr.device.kind,system:pr.device.system,letters:pr.device.letters,confirm:pr.confirm,
+          passes:pr.passes,estimate:pr.estimate_sec}, true);
+      }).catch(()=>{});
     };
   });
 }
@@ -243,8 +248,9 @@ async function refreshPlan(){
   $("#confirmToken").textContent = pr.confirm;
   const warn = pr.system ? '<div class="dangerbox">系统盘：程序拒绝擦除。</div>' :
     (S.dev.kind!=="file" ? '<div class="warnbox">设备目标：写入只按整盘顺序覆盖，盘上所有分区都会消失。确认前请确认盘符与序列号。</div>' : '');
+  const vmode = {full:"整段回读", sample:"抽样回读", off:"不校验"}[$("#verify").value]||"";
   $("#planBox").innerHTML = '<b>'+esc(S.dev.name)+'</b> · '+fmtBytes(S.dev.size)+' · '+pr.passes.length+' 趟（'+
-    pr.passes.join(" → ")+'）· 预计 '+dur(pr.estimate_sec||0)+warn;
+    pr.passes.map(esc).join(" → ")+'）· 校验 '+vmode+' · 预计 '+dur(pr.estimate_sec||0)+warn;
   updateStart();
 }
 
@@ -268,15 +274,17 @@ async function start(){
 
 async function poll(){
   clearTimeout(S.poll);
-  const j = await api("/api/job");
+  let j = {active:false};
+  try{ j = await api("/api/job"); }catch(e){ /* 口令失效/服务已退出，稍后再说 */ }
   renderJob(j);
-  S.poll = setTimeout(poll, 500);
+  // 没有任务在跑时没必要每秒问一次：空闲 1.5 秒一问，省电也省日志
+  S.poll = setTimeout(poll, j.active ? 500 : 1500);
 }
 
 function renderJob(j){
   const p = j.progress||{};
   $("#barFill").style.width = (p.total_all? (p.done/p.total_all*100):0).toFixed(1)+"%";
-  $("#stPhase").textContent = ({write:"写入",verify:"校验",done:"完成",error:"失败",aborted:"中止"}[p.phase])||"—";
+  $("#stPhase").textContent = ({write:"写入",verify:"校验",done:"完成",error:"失败",aborted:"已中止"}[p.phase])||"—";
   $("#stPass").textContent = p.passes? (p.pass+"/"+p.passes):"—";
   $("#stPct").textContent = p.total_all? (p.done/p.total_all*100).toFixed(1)+"%":"—";
   $("#stRate").textContent = p.rate? fmtBytes(Math.round(p.rate))+"/s":"—";
@@ -285,6 +293,8 @@ function renderJob(j){
   $("#log").scrollTop = $("#log").scrollHeight;
   if(!j.active){
     $("#abortBtn").disabled=true;
+    // 任务结束后进度条定在最终位置，不要把"上次 87%"留在屏幕上当进度
+    if(p.phase==="error"||p.phase==="aborted") $("#barFill").style.width="0%";
     if(j.cert){
       $("#certCard").classList.remove("hidden");
       $("#certPath").textContent = j.cert_path||"";

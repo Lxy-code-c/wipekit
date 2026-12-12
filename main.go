@@ -157,6 +157,11 @@ func cliVerify(args []string) {
 		fmt.Fprintf(os.Stderr, "读不到目标：%v\n", err)
 		os.Exit(1)
 	}
+	if err := CheckVerifyMode(*mode); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	// 只读打开：抽查不该有任何写权限
 	f, err := os.Open(d.Path)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "打开失败：%v\n", err)
@@ -193,6 +198,10 @@ func cliWipe(args []string) {
 	}
 	fmt.Printf("目标：%s\n容量：%s（%d 字节）\n", d.Describe(), human(d.Size), d.Size)
 
+	if err := CheckVerifyMode(verify); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		fmt.Fprintf(os.Stderr, "生成随机密钥失败：%v\n", err)
@@ -249,12 +258,12 @@ func cliWipe(args []string) {
 		}
 	}()
 
-	f, err := OpenTarget(&d)
+	f, err := OpenTarget(&d, force)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "打开目标失败：%v\n", err)
 		os.Exit(1)
 	}
-	defer f.Close()
+	defer func() { f.Close(); releaseHeldVolumes() }()
 
 	res, err := Wipe(f, d.Size, specs, WipeOptions{Size: d.Size, VerifyMode: verify, Key: key}, abort, prog)
 	if err != nil {
@@ -308,7 +317,7 @@ func dur(sec int64) string {
 	}
 	if d > time.Minute {
 		return fmt.Sprintf("%d 分 %d 秒", int(d.Minutes()), int(d.Seconds())%60)
-}
+	}
 	return fmt.Sprintf("%d 秒", int(d.Seconds()))
 }
 

@@ -37,7 +37,7 @@ func ListDevices() ([]Device, error) {
 		model := strings.TrimSpace(readStr(filepath.Join(base, "device/model")))
 		vendor := strings.TrimSpace(readStr(filepath.Join(base, "device/vendor")))
 		serial := strings.TrimSpace(readStr(filepath.Join(base, "device/serial")))
-		removable := readStr(filepath.Join(base, "removable")) == "1\n" || readStr(filepath.Join(base, "removable")) == "1"
+		removable := strings.TrimSpace(readStr(filepath.Join(base, "removable"))) == "1"
 		path := "/dev/" + name
 		d := Device{
 			Path: path, Name: name, Kind: "disk", Size: size,
@@ -46,15 +46,9 @@ func ListDevices() ([]Device, error) {
 		if d.Model == "" {
 			d.Model = "(未报告型号)"
 		}
-		sys := path == rootSrc
-		if !sys {
-			// 分区上的根目录情况：父盘也算系统盘
-			if rootSrc != "" {
-				if strings.Contains(rootSrc, name) {
-					sys = true
-				}
-			}
-		}
+		// 根在分区上时（/dev/sda3、/dev/nvme0n1p2），父盘也算系统盘。
+		// 用 sameDisk 而不是 strings.Contains：Contains("nvme0n1") 会把 nvme0n10 也算进去。
+		sys := path == rootSrc || sameDisk(rootSrc, path)
 		if sys {
 			d.System = true
 			d.Hint = "系统盘：擦它等于把本机系统一起擦掉，程序拒绝"
@@ -62,32 +56,18 @@ func ListDevices() ([]Device, error) {
 		if _, err := os.Stat(path); err != nil {
 			d.Hint = "需要管理员权限才能打开这个设备"
 		}
-		parts := listPartitions(base)
 		out = append(out, d)
-		_ = parts
 	}
 	return out, nil
 }
 
-func listPartitions(base string) []string {
-	ents, err := os.ReadDir(base)
+func readStr(p string) string {
+	b, err := os.ReadFile(p)
 	if err != nil {
-		return nil
+		return ""
 	}
-	var out []string
-	for _, e := range ents {
-		if strings.HasPrefix(e.Name(), "loop") || strings.HasPrefix(e.Name(), "holder") {
-			continue
-		}
-		p := filepath.Join(base, e.Name()); f, err := os.Stat(p)
-		if err != nil || !f.IsDir() {
-			continue
-		}
-	}
-	return out
+	return string(b)
 }
-
-func readStr(p string) string { b, err := os.ReadFile(p); if err != nil { return "" }; return string(b) }
 
 func readInt(p string) (int64, error) {
 	s := strings.TrimSpace(readStr(p))

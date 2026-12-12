@@ -309,6 +309,8 @@ function renderJob(j){
     if(j.error && j.error!=="已中止") toast(j.error,"err");
   }
   if(p.phase==="done"||j.error) S.started=false;
+  // 任务结束后按当前确认串重新判定「开始」按钮：以前只有重新敲字才会解锁
+  if(!j.active) updateStart();
 }
 
 $("#refreshDevs").onclick = loadDevs;

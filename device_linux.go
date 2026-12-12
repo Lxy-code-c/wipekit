@@ -3,7 +3,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -53,10 +52,46 @@ func ListDevices() ([]Device, error) {
 			d.System = true
 			d.Hint = "系统盘：擦它等于把本机系统一起擦掉，程序拒绝"
 		}
-		if _, err := os.Stat(path); err != nil {
+		if _, err := os.Stat(path); err != nil && !sys {
 			d.Hint = "需要管理员权限才能打开这个设备"
 		}
 		out = append(out, d)
+
+		// 分区也要列：只给整盘的话，用户手里只有 /dev/sda1 时会被当成
+		// 「没枚举到的设备」而拒绝，实际上分区是合法的擦除目标。
+		parts, _ := os.ReadDir(base)
+		for _, pe := range parts {
+			pn := pe.Name()
+			if pn == name || !strings.HasPrefix(pn, name) {
+				continue
+			}
+			// sda1 / nvme0n1p2：名字后面只能接数字，或 p+数字
+			rest := pn[len(name):]
+			ok := digitsOnly(rest) || (rest[0] == 'p' && digitsOnly(rest[1:]))
+			if !ok {
+				continue
+			}
+			ps, _ := readInt(filepath.Join(base, pn, "size"))
+			psize := ps * 512
+			if psize <= 0 {
+				continue
+			}
+			ppath := "/dev/" + pn
+			pd := Device{
+				Path: ppath, Name: pn, Kind: "partition", Size: psize,
+				Model: d.Model, Serial: d.Serial, Removable: removable,
+			}
+			if ppath == rootSrc || sameDisk(rootSrc, ppath) {
+				pd.System = true
+				pd.Hint = "系统分区：擦它会把正在运行的系统一起擦坏，程序拒绝"
+			} else {
+				pd.Hint = "分区目标：只覆盖这一块分区，同一块盘的其它分区不受影响"
+			}
+			if _, err := os.Stat(ppath); err != nil && !pd.System {
+				pd.Hint = "需要管理员权限才能打开这个分区"
+			}
+			out = append(out, pd)
+		}
 	}
 	return out, nil
 }
@@ -99,5 +134,3 @@ func systemPaths() []string {
 	}
 	return []string{src}
 }
-
-var _ = fmt.Sprintf

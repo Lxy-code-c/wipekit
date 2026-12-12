@@ -1,3 +1,11 @@
+## 1.0.4
+- **Linux 补分区枚举**：以前只列整盘（`/dev/sda`、`/dev/nvme0n1`），看不到 `sda1`/`nvme0n1p2`。现在按 `/sys/block/<盘>/<分区>` 列出分区，标 `partition` 类型并标出系统分区；顺手修了「系统盘提示被权限提示覆盖」的顺序错误。实测 `/tmp/wk list` 已出现 `/dev/pmem0p1 893.00 MB partition`。
+- **macOS 不再依赖系统语言**：`diskutil info` 的文本键名在中文系统里是「磁盘大小」，原解析读不到容量。改为 `diskutil info -plist`（新增 `parseDiskutilPlist`/`diskInfoFromPlist`），并用 `diskutil list` 收节点、`ParentWholeDisk` 标记系统盘。
+- **写前先卸载卷**：`prepare_darwin.go` 调 `diskutil unmountDisk`，卸载失败直接拒绝擦除，避免「卷还挂着、写到一半报资源忙」。
+- 界面：任务结束（成功/中止/失败）后恢复开始按钮，不再卡在禁用态。
+- 证书默认文件名精确到毫秒，避免同一秒内连续两次擦除互相覆盖。
+- 测试：新增 `TestParseDiskutilPlist`、`TestParseDiskutilPlistRootVolume`（整盘样例与根卷样例）；`go test -race` 全过（约 11 秒），七目标编译通过。
+
 ## 1.0.3
 - **中止/失败也出证书**。以前中止直接 return，界面与磁盘上都没有任何凭据，"到底写了多少"只留在终端里。现在中止写 `status: aborted`、异常写 `status: failed` 并附错误原因，证书里照实记已写字节数。
 - **状态参与摘要**：改状态后必须重新封摘要（`Cert.Seal`）。这一条是自查时抓到的真 bug —— 先算摘要再改状态，会让 `cert --check` 判"证书被篡改"。

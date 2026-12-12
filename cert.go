@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const appVersion = "1.0.3"
+const appVersion = "1.0.4"
 
 // Cert 是擦除记录。它只陈述「本程序在这台机器上对这些字节做了什么」，
 // 不替任何标准背书：设备是否真的物理销毁旧数据，最终取决于介质与固件。
@@ -155,7 +155,7 @@ func DefaultCertPath(d Device) string {
 	if base == "" {
 		base = "target"
 	}
-	return filepath.Join(certDir(), fmt.Sprintf("wipe-%s-%s.json", base, time.Now().Format("20060102-150405")))
+	return filepath.Join(certDir(), fmt.Sprintf("wipe-%s-%s.json", base, time.Now().Format("20060102-150405.000")))
 }
 
 // certDir 优先当前目录；不可写（比如双击运行在 Program Files 里）就退到家目录，

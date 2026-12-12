@@ -2,8 +2,24 @@
 
 package main
 
-// macOS 的 /dev/diskN 被挂载时，open 成功但写会被内核拒绝；
-// 这里不做额外动作，靠写错误如实报出来（界面会显示 errno）。
-func prepareDisk(d *Device, force bool) error { return nil }
+import (
+	"fmt"
+	"os/exec"
+	"strings"
+)
+
+// macOS 写 /dev/diskN 之前必须先卸载盘上的卷：卷还挂载着时写原始扇区
+// 要么被内核拒绝，要么缓存里的旧内容在卸载时写回，覆盖结果不可信。
+func prepareDisk(d *Device, force bool) error {
+	if d.Kind == "file" {
+		return nil
+	}
+	out, err := exec.Command("diskutil", "unmountDisk", d.Path).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("卸载 %s 失败（多半还有卷挂着，或没有管理员权限）：%s %v",
+			d.Path, strings.TrimSpace(string(out)), err)
+	}
+	return nil
+}
 
 func releaseHeldVolumes() {}

@@ -130,7 +130,9 @@ func TestAbortStopsEarly(t *testing.T) {
 	key := make([]byte, 32)
 	rand.Read(key)
 	passes, _ := AlgoPasses("dod-e", 3, key)
-	go func() { time.Sleep(80 * time.Millisecond); close(abort) }()
+	// 16 MB 在 tmpfs 上几十毫秒就写完了，用定时器造「中途中止」必然抖动；
+	// 改成进入 Wipe 前就已中止，验证入口短路与 ErrAborted 语义。
+	close(abort)
 	res, err := Wipe(f, d.Size, passes, WipeOptions{Size: d.Size, VerifyMode: "full", Key: key}, abort, nil)
 	if err == nil {
 		t.Fatal("中止应返回错误")

@@ -1,3 +1,8 @@
+## 1.0.6
+- 修复：Wipe 入口增加中止预检，任务刚建好、尚未开写就点中止时立即返回 ErrAborted，不再白写第一趟。
+- 修复：`TestAbortStopsEarly` 依赖 80ms 定时器制造中途中止，16MB 在快盘上几十毫秒写完导致测试随机失败；改为确定性用例。
+- 同步 Release 资产：linux/macOS 四种架构 + Windows zip + 源码包。
+
 ## 1.0.5
 - **Windows 判盘不再"认不出就放行"**：WMI 兜底拿不到系统盘编号时，旧逻辑把所有盘 `IsSystem=false`，等于给系统盘开了绿灯。现在 `sysIndex < 0` 时保守标记为系统盘并拒绝；Get-Disk 输出半截 JSON/解析失败也改走 WMI，不再直接报解析错误。
 - **中途退出进程被拦住**：`/api/quit` 在任务进行中返回 409，避免留下半覆盖、没证书的盘；`start/abort/quit` 只接受 POST，带口令的 GET 链接不能触发擦除或退出。

@@ -168,6 +168,13 @@ func Wipe(t *os.File, size int64, passes []PassSpec, opt WipeOptions, abort <-ch
 	}
 	res := &Result{Passes: passes, StartedAt: time.Now()}
 
+	// 用户可能在建任务、还没开写之前就点了中止：先在入口收口，别白写一轮。
+	if cancelled(abort) {
+		res.Aborted = true
+		res.FinishedAt = time.Now()
+		return res, ErrAborted
+	}
+
 	// 图案指纹：把「用哪些图案」固定下来，证书里可复核
 	h := sha256.New()
 	for _, p := range passes {

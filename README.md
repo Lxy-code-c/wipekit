@@ -41,6 +41,7 @@ wipekit describe --target /dev/sdb    # 只读：看目标与确认串
 wipekit wipe --target /dev/sdb --confirm <序列号> --algo dod-e \
              --verify full --cert ./wipe-sdb.json --notes "工单 #A123"
 wipekit verify --target /dev/sdb      # 擦完抽查：当前内容是否全零
+wipekit cert --check ./wipe-sdb.json --html ./wipe-sdb.html   # 复核摘要；HTML 丢了就按 JSON 重出一份打印版
 wipekit wipe --target ./old.img --confirm old.img --algo zero --dry-run   # 只打印计划
 wipekit serve --port 8787             # 图形界面（本机网页）
 ```

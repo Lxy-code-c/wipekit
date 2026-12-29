@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -412,5 +413,57 @@ func TestCertAbortedRoundTrip(t *testing.T) {
 	}
 	if !ok {
 		t.Fatal("摘要不一致")
+	}
+}
+
+// 证书只剩 JSON（HTML 丢了/打印坏了）时，能复核通过后重新渲染一份可打印 HTML；
+// 摘要对不上的证书不能渲染——否则等于给一份被改过的记录做"正式外观"。
+func TestCertRenderHTMLFromJSON(t *testing.T) {
+	dir := t.TempDir()
+	jp := filepath.Join(dir, "c.json")
+	d := Device{Path: "/dev/fake", Name: "fake", Kind: "disk", Size: 100, Serial: "SN-1"}
+	key := make([]byte, 32)
+	specs, _ := AlgoPasses("zero", 0, key)
+	res := &Result{Passes: specs, Written: 100, StartedAt: time.Now(), FinishedAt: time.Now(), PatternSum: "abcd"}
+	if err := WriteCert(NewCert(d, "zero", specs, res, "full", key, "补打印用"), jp); err != nil {
+		t.Fatal(err)
+	}
+	c, err := LoadCert(jp)
+	if err != nil {
+		t.Fatalf("读 JSON 证书失败：%v", err)
+	}
+	hp := filepath.Join(dir, "re", "c.html")
+	if err := WriteCert(c, hp); err != nil {
+		t.Fatalf("重新渲染失败：%v", err)
+	}
+	b, err := os.ReadFile(hp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(b)
+	if !strings.Contains(out, "<!DOCTYPE html") || !strings.Contains(out, "补打印用") {
+		t.Fatalf("HTML 内容不对：%s", out[:min(len(out), 200)])
+	}
+	if !strings.Contains(out, c.Digest) {
+		t.Fatal("重新渲染的 HTML 应带上证书摘要")
+	}
+
+	// 摘要被改动的 JSON 仍能被 LoadCert 读出（结构合法），但 CheckCert 必须拒绝
+	var m map[string]any
+	raw, _ := os.ReadFile(jp)
+	json.Unmarshal(raw, &m)
+	m["notes"] = "改过了"
+	nb, _ := json.MarshalIndent(m, "", "  ")
+	bad := filepath.Join(dir, "bad.json")
+	os.WriteFile(bad, nb, 0o644)
+	if ok, _, _, err := CheckCert(bad); err != nil || ok {
+		t.Fatalf("改过的证书不该通过复核：ok=%v err=%v", ok, err)
+	}
+
+	// 结构不合法的文件要被明确拒绝，而不是静默当成空证书
+	junk := filepath.Join(dir, "junk.json")
+	os.WriteFile(junk, []byte("{not json"), 0o644)
+	if _, err := LoadCert(junk); err == nil {
+		t.Fatal("坏 JSON 应该报错")
 	}
 }

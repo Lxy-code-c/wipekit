@@ -133,6 +133,22 @@ func WriteCert(c Cert, path string) error {
 	return os.Rename(tmp, path)
 }
 
+// LoadCert 读一份 JSON 证书（不校验摘要，校验用 CheckCert）。
+func LoadCert(path string) (Cert, error) {
+	var c Cert
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return c, err
+	}
+	if err := json.Unmarshal(b, &c); err != nil {
+		return c, fmt.Errorf("不是有效的 JSON 证书：%w", err)
+	}
+	if c.Schema != "wipekit.cert/v1" {
+		return c, fmt.Errorf("证书 schema 不是 wipekit.cert/v1（读到 %q）", c.Schema)
+	}
+	return c, nil
+}
+
 // CheckCert 复核 JSON 证书：重算摘要，任何字段被改过都会对不上。
 func CheckCert(path string) (ok bool, want, got string, err error) {
 	b, err := os.ReadFile(path)

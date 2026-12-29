@@ -1,3 +1,10 @@
+## 1.0.7
+- **新增 `wipekit cert --check <证书.json> --html <输出.html>`**：证书 JSON 还在、打印版丢了（或换了电脑、HTML 坏了）时，复核摘要通过后按 JSON 重新渲染一份可打印 HTML，摘要、算法、逐趟结果原样带过去。
+- 只在**摘要校验通过**之后才渲染：被改过字段的证书以退出码 3 拒绝，不生成任何 HTML——不给动过手脚的记录做"正式外观"。
+- 新增 `LoadCert`（只解析结构、不校验摘要，校验仍由 `CheckCert` 负责），坏 JSON 与错误 schema 明确报错，不当成空证书。
+- 新增用例 `TestCertRenderHTMLFromJSON`：JSON→HTML 含摘要与备注、篡改必拒绝、坏 JSON 必报错。
+- 复测：`go vet` + `go test` 全过；真机 1 MB 文件 `zero` 擦除 → 复核通过 → `--html` 出 2482 字节 HTML（含备注）→ 改 notes 后退出码 3 且未生成 HTML。
+
 ## 1.0.6
 - 修复：Wipe 入口增加中止预检，任务刚建好、尚未开写就点中止时立即返回 ErrAborted，不再白写第一趟。
 - 修复：`TestAbortStopsEarly` 依赖 80ms 定时器制造中途中止，16MB 在快盘上几十毫秒写完导致测试随机失败；改为确定性用例。

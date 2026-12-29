@@ -197,9 +197,10 @@ func cliVerify(args []string) {
 func cliCert(args []string) {
 	fs := flag.NewFlagSet("cert", flag.ExitOnError)
 	check := fs.String("check", "", "要复核的 JSON 证书")
+	htmlOut := fs.String("html", "", "复核通过后另存一份可打印 HTML")
 	fs.Parse(args)
 	if *check == "" {
-		fmt.Fprintln(os.Stderr, "用法：wipekit cert --check <证书.json>")
+		fmt.Fprintln(os.Stderr, "用法：wipekit cert --check <证书.json> [--html 输出.html]")
 		os.Exit(2)
 	}
 	ok, want, got, err := CheckCert(*check)
@@ -212,6 +213,19 @@ func cliCert(args []string) {
 		os.Exit(3)
 	}
 	fmt.Printf("通过：摘要 %s 与正文一致。\n", got)
+	// 只复核过的证书才渲染 HTML：摘要对不上的内容不该被做成一页"看起来正式"的证明。
+	if *htmlOut != "" {
+		c, err := LoadCert(*check)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "读取证书失败：%v\n", err)
+			os.Exit(1)
+		}
+		if err := WriteCert(c, *htmlOut); err != nil {
+			fmt.Fprintf(os.Stderr, "写出 HTML 失败：%v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("已重新渲染：%s\n", *htmlOut)
+	}
 }
 
 func cliWipe(args []string) {
